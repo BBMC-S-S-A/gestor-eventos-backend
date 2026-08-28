@@ -33,10 +33,34 @@ module.exports = {
 
   PORT: parseInt(process.env.PORT, 10) || 3000,
 
-  /* Auth: Supabase es el source of truth — no JWT propio. */
+  /* Auth: durante la migración conviven los dos. Supabase sigue siendo válido
+     mientras queden sesiones suyas vivas; AUTH_JWT_SECRET firma las nuestras.
+     Cuando AUTH_PROPIA_ACTIVA sea true el login lo atiende `modules/auth`. */
   SUPABASE_URL        : process.env.SUPABASE_URL,
   SUPABASE_SERVICE_KEY: process.env.SUPABASE_SERVICE_KEY,
   QR_JWT_SECRET       : process.env.QR_JWT_SECRET || 'DEV_ONLY_QR_SECRET_NOT_FOR_PRODUCTION',
+
+  AUTH_JWT_SECRET  : process.env.AUTH_JWT_SECRET || null,
+  /* Cuánto vive el access token. Corto a propósito: si se filtra, caduca solo.
+     La sesión larga la sostiene el refresh, que sí se puede revocar. */
+  AUTH_ACCESS_TTL  : process.env.AUTH_ACCESS_TTL || '30m',
+  AUTH_REFRESH_DIAS: parseInt(process.env.AUTH_REFRESH_DIAS, 10) || 30,
+  AUTH_PROPIA_ACTIVA: process.env.AUTH_PROPIA_ACTIVA === 'true',
+
+  /* Google OAuth — el mismo client_id de Supabase, o los 22 usuarios que entran
+     por Google dejan de ser reconocidos. Ver INDEPENDENCIA.md §5.3. */
+  GOOGLE_CLIENT_ID    : process.env.GOOGLE_CLIENT_ID     || null,
+  GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET || null,
+  GOOGLE_LOGIN_REDIRECT: process.env.GOOGLE_LOGIN_REDIRECT || null,
+
+  /* MySQL propio. En cPanel el socket es local: no sale a la red. */
+  DB_HOST    : process.env.DB_HOST || 'localhost',
+  DB_PORT    : parseInt(process.env.DB_PORT, 10) || 3306,
+  DB_USER    : process.env.DB_USER || null,
+  DB_PASSWORD: process.env.DB_PASSWORD || null,
+  DB_NAME    : process.env.DB_NAME || null,
+  DB_SOCKET  : process.env.DB_SOCKET || null,
+  DB_POOL    : parseInt(process.env.DB_POOL, 10) || 10,
 
   /* URLs */
   FRONTEND_URL   : process.env.FRONTEND_URL || null,

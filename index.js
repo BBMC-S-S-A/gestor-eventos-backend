@@ -78,6 +78,15 @@ app.get('/debug-red', async (_req, res) => {
   res.json({ resultados });
 });
 
+/* Identidad propia. Se monta ANTES que el resto y no requiere sesión: son las
+   puertas de entrada (login, registro, recuperación). Si AUTH_PROPIA_ACTIVA no
+   está en true no monta nada y el login lo sigue atendiendo Supabase, así que
+   encenderlo es cambiar una variable de entorno, no desplegar.
+   Ver INDEPENDENCIA.md §5. */
+require('./modules/auth').montar(app, {
+  verificar: require('./middleware/auth.js').verificarSesion,
+});
+
 /* Rutas */
 app.use('/api/v1',           require('./routes/api.js'));
 /* Conector MCP: GESTEK dentro de Claude. Mismo token gtk_live_ que la API
