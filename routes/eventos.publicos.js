@@ -9,6 +9,7 @@ const { signTicketQR } = require('../lib/qr.js');
 const { anotarConstancia } = require('../lib/constanciaLegal.js');
 const { notificar } = require('../lib/notificar.js');
 const { verifyTurnstile } = require('../lib/turnstile.js');
+const { lookupLimiter } = require('../config/security.js');
 const { enviarEmailEvento } = require('../lib/emailPlantillas.js');
 /* `COLUMNAS_CAMPO` y no una lista escrita a mano: las dos consultas de abajo
    tenían su propia copia recortada, y por eso `grupo`, `ayuda` y `buscable` se
@@ -772,9 +773,20 @@ router.get('/slug/:slug/agenda', async (req, res) => {
   res.json({ evento_id: evento.id, evento, sessions: lista, preguntas, inscripcion_lista: true });
 });
 
-/* GET /eventos/publicos/invitacion-pendiente?email=... */
-router.get('/invitacion-pendiente', async (req, res) => {
-  const email = (req.query.email || '').toLowerCase().trim();
+/* POST /eventos/publicos/invitacion-pendiente  Body: { email }
+
+   Dos cambios respecto de cómo estaba, y los dos por lo mismo:
+
+   · Va por POST. Como GET, el correo viajaba en la query string y quedaba
+     escrito en los logs de acceso del servidor y en el historial del navegador.
+     El GET sigue montado abajo mientras haya SPAs viejas cargadas.
+
+   · Lleva `lookupLimiter`. Es público, sin sesión, y contesta si un correo tiene
+     invitación: preguntándolo en bucle se averigua quién está invitado a qué.
+     El limitador deja teclear y corregir, y corta al que prueba listas. */
+async function invitacionPendiente(req, res) {
+  const origen = req.method === 'GET' ? req.query : (req.body || {});
+  const email = (origen.email || '').toLowerCase().trim();
   if (!email || !email.includes('@')) return res.status(400).json({ error: 'Email inválido.' });
 
   const { data, error } = await supabase
@@ -798,7 +810,11 @@ router.get('/invitacion-pendiente', async (req, res) => {
     eventoId: data.evento_id,
     eventoTitulo: data.evento?.titulo || null,
   });
-});
+}
+
+router.post('/invitacion-pendiente', lookupLimiter, invitacionPendiente);
+/* OBSOLETO — deja el correo en la URL. Ver el comentario de arriba. */
+router.get('/invitacion-pendiente', lookupLimiter, invitacionPendiente);
 
 /* POST /eventos/publicos/slug/:slug/reservar */
 router.post('/slug/:slug/reservar', async (req, res) => {

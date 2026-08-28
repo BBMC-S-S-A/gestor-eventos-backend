@@ -262,13 +262,22 @@ function codigoCanje() {
   return c;
 }
 
-/* GET /eventos/:eventoId/canje/saldo?qr_token=|codigo=
-   Escanea la escarapela y devuelve saldo + qué puede llevarse. */
-router.get('/:eventoId/canje/saldo', async (req, res) => {
+/* POST /eventos/:eventoId/canje/saldo  Body: { qr_token | codigo }
+   Escanea la escarapela y devuelve saldo + qué puede llevarse.
+
+   Va por POST y no por GET a propósito: el `qr_token` es la credencial que
+   valida una boleta, y en una query string queda escrito en los logs de acceso
+   del servidor en texto plano y en el historial del navegador. En el cuerpo, no.
+
+   El GET se mantiene abajo mientras haya clientes viejos en circulación —una
+   SPA cacheada durante el evento no puede quedarse sin escanear— y se borra en
+   cuanto el frontend desplegado use POST en todas partes. */
+async function canjeSaldo(req, res) {
   const { eventoId } = req.params;
+  const origen = req.method === 'GET' ? req.query : (req.body || {});
   try {
     const ev = await assertEscaneo(eventoId, req.user.id);
-    const ticket = await resolverTicket(eventoId, { qr_token: req.query.qr_token, codigo: req.query.codigo });
+    const ticket = await resolverTicket(eventoId, { qr_token: origen.qr_token, codigo: origen.codigo });
     if (!ticket) return res.status(404).json({ error: 'Boleta no encontrada.', sound: 'error' });
 
     const saldo = await saldoDeTicket(ticket, { organizadorId: ev.owner_id, eventoId });
@@ -279,7 +288,11 @@ router.get('/:eventoId/canje/saldo', async (req, res) => {
       recompensas: recompensas.map(r => ({ ...r, alcanzable: !r.agotada && saldo.saldo >= r.costo_puntos })),
     });
   } catch (e) { err(res, e); }
-});
+}
+
+router.post('/:eventoId/canje/saldo', canjeSaldo);
+/* OBSOLETO — deja el qr_token en la URL. Ver el comentario de canjeSaldo. */
+router.get('/:eventoId/canje/saldo', canjeSaldo);
 
 /* POST /eventos/:eventoId/canje — entrega una recompensa contra la boleta.
    Body: { qr_token | codigo, recompensa_id } */

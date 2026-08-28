@@ -237,11 +237,19 @@ router.put('/:codigo/recompensas', cargarExpositor, async (req, res) => {
   res.json({ recompensas: final || [] });
 });
 
-/* ───────────── Canje contra la cartera del expositor ───────────── */
-router.get('/:codigo/canje/saldo', cargarExpositor, async (req, res) => {
+/* ───────────── Canje contra la cartera del expositor ─────────────
+
+   POST /eventos/publicos/expositor/:codigo/canje/saldo  Body: { qr_token | codigo }
+
+   Por POST y no por GET: el `qr_token` valida una boleta, y en la query string
+   acabaría escrito en los logs de acceso y en el historial. El GET queda abajo
+   como obsoleto mientras haya paneles de expositor abiertos con la versión
+   vieja cargada, y se borra después del evento. */
+async function canjeSaldoExpositor(req, res) {
   const { fichaId, eventoId, ownerId } = req.expositor;
+  const origen = req.method === 'GET' ? req.query : (req.body || {});
   try {
-    const ticket = await resolverTicket(eventoId, { qr_token: req.query.qr_token, codigo: req.query.codigo });
+    const ticket = await resolverTicket(eventoId, { qr_token: origen.qr_token, codigo: origen.codigo });
     if (!ticket) return res.status(404).json({ error: 'Boleta no encontrada.', sound: 'error' });
     const saldo = await saldoDeTicket(ticket, { organizadorId: ownerId, eventoId, expositorId: fichaId });
     const recompensas = await recompensasDeExpositor(fichaId);
@@ -251,7 +259,11 @@ router.get('/:codigo/canje/saldo', cargarExpositor, async (req, res) => {
       recompensas: recompensas.map(r => ({ ...r, alcanzable: !r.agotada && saldo.saldo >= r.costo_puntos })),
     });
   } catch (e) { err(res, e); }
-});
+}
+
+router.post('/:codigo/canje/saldo', cargarExpositor, canjeSaldoExpositor);
+/* OBSOLETO — deja el qr_token en la URL. Ver el comentario de arriba. */
+router.get('/:codigo/canje/saldo', cargarExpositor, canjeSaldoExpositor);
 
 router.post('/:codigo/canje', cargarExpositor, async (req, res) => {
   const { fichaId, eventoId, ownerId } = req.expositor;

@@ -112,6 +112,26 @@ const webhookLimiter = rateLimit({
   handler        : rateLimitHandler,
 });
 
+/* Limiter para endpoints que contestan preguntas sobre datos ajenos.
+
+   El caso que lo motiva es `/eventos/publicos/invitacion-pendiente`: es público,
+   no pide sesión, y responde si un correo tiene una invitación. Preguntado en
+   bucle, deja averiguar quién está invitado a qué evento — un oráculo.
+
+   Aquí tampoco sirve `authLimiter`, y por lo mismo que en el webhook: lleva
+   `skipSuccessfulRequests` y estas consultas responden 200 tanto si aciertan
+   como si no, así que la enumeración no gastaría cuota. Éste cuenta todas.
+
+   El tope deja trabajar a quien se registra de verdad —teclea su correo, se
+   equivoca, lo corrige— y corta al que prueba listas. */
+const lookupLimiter = rateLimit({
+  windowMs       : 60 * 1000,
+  max            : 12,
+  standardHeaders: 'draft-7',
+  legacyHeaders  : false,
+  handler        : rateLimitHandler,
+});
+
 /* Limiter global para toda la API */
 const apiLimiter = rateLimit({
   windowMs       : env.RATE_LIMIT_API_WINDOW * 60 * 1000,
@@ -164,4 +184,4 @@ function applySecurity(app) {
   }
 }
 
-module.exports = { applySecurity, authLimiter, apiLimiter, webhookLimiter, sanitizeBody, ALLOWED_ORIGINS };
+module.exports = { applySecurity, authLimiter, apiLimiter, webhookLimiter, lookupLimiter, sanitizeBody, ALLOWED_ORIGINS };
