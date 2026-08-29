@@ -53,6 +53,17 @@ module.exports = {
   GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET || null,
   GOOGLE_LOGIN_REDIRECT: process.env.GOOGLE_LOGIN_REDIRECT || null,
 
+  /* Archivos propios. La carpeta va FUERA del código: dentro, un despliegue
+     se llevaría por delante las portadas y los documentos. */
+  ARCHIVOS_DIR   : process.env.ARCHIVOS_DIR || null,
+  /* Base pública desde la que se sirven. Se guarda dentro de las filas, así que
+     cambiarla obliga a reescribir 13 columnas: conviene acertar a la primera y
+     que sea un dominio propio y estable. */
+  ARCHIVOS_URL   : process.env.ARCHIVOS_URL || null,
+  ARCHIVOS_PROPIOS_ACTIVO: process.env.ARCHIVOS_PROPIOS_ACTIVO === 'true',
+  /* Cuota por usuario. 0 = sin límite. */
+  ARCHIVOS_CUOTA_MB: parseInt(process.env.ARCHIVOS_CUOTA_MB, 10) || 200,
+
   /* MySQL propio. En cPanel el socket es local: no sale a la red. */
   DB_HOST    : process.env.DB_HOST || 'localhost',
   DB_PORT    : parseInt(process.env.DB_PORT, 10) || 3306,
