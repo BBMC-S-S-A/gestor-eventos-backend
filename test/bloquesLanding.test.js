@@ -69,6 +69,15 @@ test('las listas validan cada elemento por dentro', () => {
   assert.ok(f, 'un campo de más dentro de un elemento también se rechaza');
 });
 
+test('la programación admite láminas en orden y valida sus enlaces', () => {
+  const bloque = { type: 'programacion_imagenes', data: {
+    titulo: 'Programación oficial', urls: ['https://ejemplo.com/portada.png', '/dia-1.png', ''],
+  } };
+  assert.equal(fallaBloque(bloque), null);
+  bloque.data.urls.push('javascript:alert(1)');
+  assert.match(fallaBloque(bloque), /urls/);
+});
+
 test('un elemento de lista que no es objeto se rechaza', () => {
   assert.ok(fallaBloque({ type: 'faq', data: { items: ['hola'] } }));
 });
