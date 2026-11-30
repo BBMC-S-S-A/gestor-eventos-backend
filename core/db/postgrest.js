@@ -1059,6 +1059,93 @@ function filasNormalizadas(entrada, de) {
   return { filas, cols };
 }
 
+/* ── La «Z» que MySQL no entiende ────────────────────────────────────────
+ *
+ * ══ EL FALLO ═════════════════════════════════════════════════════════════
+ *
+ * Medido el 30 de noviembre de 2026, con una sesión real de la agenda de un
+ * cliente. Cambiar la hora de una charla a las 8:30 y guardar: la pantalla no
+ * guardaba nada. Contra MySQL 8.0.46 —la misma versión del servidor— la
+ * sentencia que sale de aquí es:
+ *
+ *     UPDATE `agenda_sessions` SET `inicio` = '2026-12-06T13:30:00.000Z' ...
+ *     ERROR 1292 (22007): Incorrect datetime value
+ *
+ * `new Date(...).toISOString()` termina en «Z», que es como ISO-8601 escribe
+ * UTC. Postgres la entiende. MySQL NO: desde 8.0.19 acepta un desfase horario
+ * en un literal de fecha, pero sólo en la forma `+HH:MM`. La «Z» le sobra y
+ * la rechaza entera.
+ *
+ * Esto no era un fallo de la agenda: era de la costura, y por tanto de TODA
+ * escritura de fecha. Son 46 archivos del backend los que escriben
+ * `toISOString()`, más lo que mandan las pantallas en el cuerpo de la
+ * petición. Insertar también revienta, no sólo actualizar.
+ *
+ * Y es un daño colateral de encender `DATOS_PROPIOS`: con Supabase las mismas
+ * pantallas llevaban años funcionando. El volcado de la migración no lo
+ * destapó porque PostgREST entrega las fechas como `+00:00`, no como «Z».
+ *
+ * ══ POR QUÉ SE MIRA EL TIPO DE LA COLUMNA ════════════════════════════════
+ *
+ * Lo barato sería convertir toda cadena con forma de fecha. Está mal: alguien
+ * puede guardar ese mismo texto en una columna de texto —una descripción, un
+ * campo de un formulario— y reescribirlo sería corromperle un dato para
+ * arreglar otro.
+ *
+ * Así que se pregunta a `information_schema` qué columnas son de fecha, una
+ * vez por tabla en toda la vida del proceso, igual que `claveDe`. Sólo esas se
+ * tocan. Una columna de texto se queda exactamente como venía.
+ *
+ * Se convierte a `+00:00` y no se le quita el sufijo a secas: quitarlo dejaría
+ * la hora a merced de la zona de la conexión, que es justo el desfase de cinco
+ * horas contra el que `core/db/mysql.js` fija `+00:00` en cada conexión. Decir
+ * el desfase es decir lo mismo que decía la «Z». */
+
+const _fechas = new Map();
+
+async function columnasDeFecha(tabla, base) {
+  if (_fechas.has(tabla)) return _fechas.get(tabla);
+  let juego = new Set();
+  try {
+    const filas = await base.consultar(
+      `SELECT COLUMN_NAME AS col FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?
+          AND DATA_TYPE IN ('datetime', 'timestamp', 'date')`, [tabla]);
+    juego = new Set(filas.map(f => f.col));
+  } catch {
+    /* Si la consulta falla se sigue sin convertir, que es como estaba antes.
+       Una escritura no puede caerse porque no se pudo mirar el catálogo. */
+  }
+  _fechas.set(tabla, juego);
+  return juego;
+}
+
+/* Exactamente un instante ISO-8601 en UTC. Anclada a los dos extremos a
+   propósito: con una `test` suelta, un texto que CONTENGA una fecha también
+   pasaría, y entonces volveríamos a reescribir texto de alguien. */
+const INSTANTE_UTC = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?Z$/;
+
+function sinLaZ(v) {
+  return (typeof v === 'string' && INSTANTE_UTC.test(v))
+    ? `${v.slice(0, -1)}+00:00`
+    : v;
+}
+
+/* Las fechas del plan, arregladas en su sitio. Toca `update` (un objeto) e
+   `insert`/`upsert` (una lista de objetos); `delete` no lleva valores. */
+async function arreglarFechas(plan, base) {
+  const fechas = await columnasDeFecha(plan.tabla, base);
+  if (!fechas.size) return;
+
+  const enObjeto = (o) => {
+    if (!o || typeof o !== 'object') return;
+    for (const k of Object.keys(o)) if (fechas.has(k)) o[k] = sinLaZ(o[k]);
+  };
+
+  if (plan.accion === 'update') enObjeto(plan.valores);
+  else if (Array.isArray(plan.filas)) plan.filas.forEach(enObjeto);
+}
+
 /* ── Ejecutar una escritura ──────────────────────────────────────────────
  *
  * `devolver` es si había un `.select()` detrás. Cuando no lo hay, supabase-js
@@ -1067,6 +1154,9 @@ function filasNormalizadas(entrada, de) {
  * pidió. */
 async function escribir(plan, base) {
   const tabla = ident(plan.tabla, 'un `from`');
+
+  /* Antes de armar ninguna sentencia: las fechas en «Z» que MySQL rechaza. */
+  await arreglarFechas(plan, base);
 
   /* La clave hace falta en `insert` y `upsert` AUNQUE no haya `.select()`:
      el esquema MySQL no genera los `id` y hay que ponerlos aquí (ver arriba).
@@ -1573,3 +1663,6 @@ module.exports._valorEscribible = valorEscribible;
 module.exports._compilarConteo = compilarConteo;
 module.exports._cualificar = cualificar;
 module.exports._FUNCIONES = FUNCIONES;
+module.exports._sinLaZ = sinLaZ;
+module.exports._arreglarFechas = arreglarFechas;
+module.exports._olvidarFechas = () => _fechas.clear();
