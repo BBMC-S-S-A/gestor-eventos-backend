@@ -2,6 +2,7 @@ const express = require('express');
 const { exige, sesion } = require('../core/permisos');
 const supabase = require('../lib/supabase.js');
 const { verifySupabaseJWT } = require('../middleware/auth.js');
+const { esSoporteDeEventos } = require('../lib/soporteEventos.js');
 const { notificar, notificarVarios } = require('../lib/notificar.js');
 const { otorgarPuntos, otorgarBadge } = require('../lib/gamificacion.js');
 const { enviarEmailEvento } = require('../lib/emailPlantillas.js');
@@ -86,6 +87,7 @@ async function assertAccess(eventoId, userId) {
     .from('eventos').select('id, owner_id').eq('id', eventoId).maybeSingle();
   if (!ev) throw new Error('Evento no encontrado.');
   if (ev.owner_id === userId) return { ev, isOwner: true };
+  if (esSoporteDeEventos(userId)) return { ev, isOwner: false, mandaTodo: true };
 
   const { data: m } = await supabase
     .from('event_members')

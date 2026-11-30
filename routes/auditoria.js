@@ -1,11 +1,12 @@
 /* GESTEK — Auditoría (lectura).
-   GET /eventos/:eventoId/auditoria  — solo el owner del evento.
+   GET /eventos/:eventoId/auditoria — propietario y soporte.
    Se monta en /eventos.
 
    Antes esto estaba detrás del plan Pro, y no devolvía 402: devolvía una lista
    vacía con requierePro:true, así que la auditoría se veía como un evento sin
    actividad en vez de como una función bloqueada. */
 const express = require('express');
+const { esSoporteDeEventos } = require('../lib/soporteEventos.js');
 const { sesion } = require('../core/permisos');
 const supabase = require('../lib/supabase.js');
 const { verifySupabaseJWT } = require('../middleware/auth.js');
@@ -13,7 +14,7 @@ const { tramoPedido, datosDelTramo, filtrarPorTexto } = require('../lib/tramoDeL
 const router = express.Router();
 router.use(verifySupabaseJWT);
 
-router.get('/:eventoId/auditoria', sesion("El registro de quién tocó qué lo ve sólo el dueño del evento."), async (req, res) => {
+router.get('/:eventoId/auditoria', sesion('El registro lo pueden leer el dueño del evento y soporte.'), async (req, res) => {
   const { eventoId } = req.params;
   /* Se servian las ultimas 100 y no se decia. En un evento con equipo, cien
      apuntes son un dia — o sea que «quien toco que» contestaba sobre hoy y
@@ -25,12 +26,13 @@ router.get('/:eventoId/auditoria', sesion("El registro de quién tocó qué lo v
   const tramo = tramoPedido(req.query);
   const { accion, q } = req.query;
 
-  /* Owner check */
   const { data: ev, error: e1 } = await supabase
     .from('eventos').select('id, owner_id').eq('id', eventoId).maybeSingle();
   if (e1) return res.status(500).json({ error: e1.message });
   if (!ev) return res.status(404).json({ error: 'Evento no encontrado.' });
-  if (ev.owner_id !== req.user.id) return res.status(403).json({ error: 'No autorizado.' });
+  if (ev.owner_id !== req.user.id && !esSoporteDeEventos(req.user.id)) {
+    return res.status(403).json({ error: 'No autorizado.' });
+  }
 
   let query = supabase
     .from('audit_log')

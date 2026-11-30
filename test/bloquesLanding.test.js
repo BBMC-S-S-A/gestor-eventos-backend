@@ -69,6 +69,34 @@ test('las listas validan cada elemento por dentro', () => {
   assert.ok(f, 'un campo de más dentro de un elemento también se rechaza');
 });
 
+test('la programación admite láminas en orden y valida sus enlaces', () => {
+  const bloque = { type: 'programacion_imagenes', data: {
+    titulo: 'Programación oficial', urls: ['https://ejemplo.com/portada.png', '/dia-1.png', ''],
+  } };
+  assert.equal(fallaBloque(bloque), null);
+  bloque.data.urls.push('javascript:alert(1)');
+  assert.match(fallaBloque(bloque), /urls/);
+});
+
+test('se pueden guardar las láminas con los ajustes del editor visual', () => {
+  const blocks = [
+    { type: 'portada', data: { cover_modo: 'contenido', cover_aspecto: '16/9' } },
+    { type: 'titulo', data: { tamano: 'xl', antetitulo: 'Feria', mostrar_categoria: false } },
+    { type: 'info', data: { campos: ['fecha', 'edad'], disposicion: 'fila', sin_caja: true } },
+    { type: 'descripcion', data: { tamano: 'l', columnas: 2 } },
+    { type: 'galeria_evento', data: { encabezado: 'Fotos', columnas: 4 } },
+    { type: 'links', data: { encabezado: 'Más información' } },
+    { type: 'direccion', data: { boton_como_llegar: true, texto_boton: 'Ver mapa' } },
+    { type: 'programacion_imagenes', data: {
+      titulo: 'Programación oficial', urls: ['/dia-1.png'],
+      _ancho: 'angosto', _anim: 'aparecer', _animDur: 0.8, _animDelay: 0,
+    } },
+  ];
+  assert.equal(fallaPaginas([{ blocks }]), null);
+  assert.match(fallaBloque({ type: 'portada', data: { cover_aspecto: 'inválido' } }), /cover_aspecto/);
+  assert.match(fallaBloque({ type: 'info', data: { campos: ['inventado'] } }), /campos/);
+});
+
 test('un elemento de lista que no es objeto se rechaza', () => {
   assert.ok(fallaBloque({ type: 'faq', data: { items: ['hola'] } }));
 });

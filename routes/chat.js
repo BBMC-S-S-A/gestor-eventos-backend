@@ -1,4 +1,5 @@
 const express = require('express');
+const { esSoporteDeEventos } = require('../lib/soporteEventos.js');
 const { exige, sesion, permisosDeMiembro, SELECT_PERMISOS } = require('../core/permisos');
 const supabase = require('../lib/supabase.js');
 const { verifySupabaseJWT } = require('../middleware/auth.js');
@@ -12,7 +13,7 @@ async function assertAcceso(eventoId, userId) {
   const { data: ev } = await supabase
     .from('eventos').select('id, owner_id').eq('id', eventoId).maybeSingle();
   if (!ev) throw new Error('Evento no encontrado.');
-  if (ev.owner_id === userId) return { ev, isOwner: true, permisos: ['*'], rol_id: null };
+  if (ev.owner_id === userId || esSoporteDeEventos(userId)) return { ev, isOwner: true, permisos: ['*'], rol_id: null };
 
   const { data: m } = await supabase
     .from('event_members')

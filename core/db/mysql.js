@@ -158,6 +158,23 @@ function poolDe(nombre) {
 
 /* ── La superficie que usan los repositorios ──────────────────────────── */
 
+/* El adaptador de PostgREST devuelve instantes explícitos en UTC. Los
+   repositorios que hablan MySQL directamente conservan sus cadenas SQL. */
+function filasConInstantes(filas, campos = []) {
+  if (!Array.isArray(filas)) return filas;
+  const { Types } = mysql();
+  const instantes = campos.filter(c => c.columnType === Types.DATETIME || c.columnType === Types.TIMESTAMP);
+  for (const fila of filas) {
+    for (const { name } of instantes) {
+      const valor = fila[name];
+      if (typeof valor === 'string' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d{1,6})?$/.test(valor)) {
+        fila[name] = valor.replace(' ', 'T') + '+00:00';
+      }
+    }
+  }
+  return filas;
+}
+
 function crearBd(nombre) {
   const pool = () => poolDe(nombre);
 
@@ -165,9 +182,9 @@ function crearBd(nombre) {
      como se inyecta, y aquí no hay excepciones «porque el valor viene de
      dentro». `execute` usa sentencias preparadas, que además el servidor
      cachea. */
-  async function consultar(sql, params = []) {
-    const [filas] = await pool().execute(sql, params);
-    return filas;
+  async function consultar(sql, params = [], instantesUtc = false) {
+    const [filas, campos] = await pool().execute(sql, params);
+    return instantesUtc ? filasConInstantes(filas, campos) : filas;
   }
 
   /* La primera fila o null. Casi todas las lecturas de auth son de una fila y
@@ -194,9 +211,9 @@ function crearBd(nombre) {
     try {
       await conexion.beginTransaction();
       const resultado = await fn({
-        consultar: async (sql, params = []) => {
-          const [filas] = await conexion.execute(sql, params);
-          return filas;
+        consultar: async (sql, params = [], instantesUtc = false) => {
+          const [filas, campos] = await conexion.execute(sql, params);
+          return instantesUtc ? filasConInstantes(filas, campos) : filas;
         },
         unaFila: async (sql, params = []) => {
           const [filas] = await conexion.execute(sql, params);
@@ -262,6 +279,7 @@ async function cerrar() {
 
 module.exports = {
   bd, bases, separadas, cerrar, NOMBRES, ajustes,
+  _filasConInstantes: filasConInstantes,
   /* Atajos a `auth`, que es como se usaba esto cuando había una sola base.
      Se mantienen para no tocar lo que ya funcionaba. */
   consultar : (...a) => bases.auth.consultar(...a),

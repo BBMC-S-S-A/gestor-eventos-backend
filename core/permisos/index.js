@@ -1,5 +1,7 @@
 'use strict';
 
+const { esSoporteDeEventos } = require('../../lib/soporteEventos.js');
+
 /* core/permisos/ — lo que sustituye a RLS.
  *
  * ── Por qué esto tiene que existir ANTES de apagar RLS ────────────────────
@@ -185,7 +187,7 @@ async function cargarEvento(eventoId, usuarioId) {
     .from('eventos').select('id, owner_id').eq('id', eventoId).maybeSingle();
   if (!ev) return null;
 
-  if (String(ev.owner_id) === String(usuarioId)) {
+  if (String(ev.owner_id) === String(usuarioId) || esSoporteDeEventos(usuarioId)) {
     return { ownerId: ev.owner_id, permisos: new Set(['*']), evento: ev };
   }
 
