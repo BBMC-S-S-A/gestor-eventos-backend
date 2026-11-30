@@ -1886,7 +1886,7 @@ router.get('/slug/:slug/agenda', recordarParaAnonimos(paginaPublica, (req) => `a
   const { slug } = req.params;
 
   const { data: evento } = await supabase
-    .from('eventos').select('id, estado, owner_id').eq('slug', slug).is('deleted_at', null).maybeSingle();
+    .from('eventos').select('id, estado, owner_id, timezone').eq('slug', slug).is('deleted_at', null).maybeSingle();
   const puedePrevisualizar = Boolean(req.user?.id)
     && (req.user.id === evento?.owner_id || esSoporteDeEventos(req.user.id));
   if (!evento || (evento.estado !== 'publicado' && !puedePrevisualizar)) return res.status(404).json({ error: 'Evento no disponible.' });
