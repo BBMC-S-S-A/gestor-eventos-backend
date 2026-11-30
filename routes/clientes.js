@@ -1,4 +1,5 @@
 const express = require('express');
+const { esSoporteDeEventos } = require('../lib/soporteEventos.js');
 const { exige, sesion, permisosDeMiembro, SELECT_PERMISOS } = require('../core/permisos');
 const supabase = require('../lib/supabase.js');
 const contadores = require('../lib/contadores.js');
@@ -102,6 +103,7 @@ async function assertCheckinAccess(eventoId, userId) {
     .from('eventos').select('id, owner_id, timezone').eq('id', eventoId).maybeSingle();
   if (!ev) throw new Error('Evento no encontrado.');
   if (ev.owner_id === userId) return ev;
+  if (esSoporteDeEventos(userId)) return { ...ev, permisos: new Set(['checkin', 'vip_zone']) };
 
   const { data: m } = await supabase
     .from('event_members')

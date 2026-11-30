@@ -1,4 +1,5 @@
 const express = require('express');
+const { esSoporteDeEventos } = require('../lib/soporteEventos.js');
 const supabase = require('../lib/supabase.js');
 const { avisosDePublicacion } = require('../lib/avisosDePublicacion.js');
 const { verifySupabaseJWT } = require('../middleware/auth.js');
@@ -117,8 +118,8 @@ function validarPublicacion(modo, url) {
   return null;
 }
 
-/* GET /eventos — lista de mis eventos + eventos donde soy miembro activo */
-router.get('/', sesion('Los eventos propios y aquellos donde la persona es miembro del equipo. Es «lo mío», no un permiso sobre un evento ajeno: la consulta ya filtra por owner_id o por pertenencia.'), async (req, res) => {
+/* GET /eventos — eventos accesibles para la cuenta */
+router.get('/', sesion('Lista propia y de equipos activos. Soporte puede listar todos los eventos.'), async (req, res) => {
   const { q, estado, modalidad } = req.query;
   /* La octava lista con el mismo saneado a mano, y esta ni siquiera lo tenia:
      `(Number(page) - 1) * Number(limit)` con `page=abc` da `NaN`, y eso no
@@ -129,21 +130,27 @@ router.get('/', sesion('Los eventos propios y aquellos donde la persona es miemb
      encima de lo que pide el que mas pide (100, el hub de mensajes). */
   const tramo = tramoPedido(req.query, { porDefecto: 20, tope: 200 });
 
-  const { data: memberships } = await supabase
+  const esSoporte = esSoporteDeEventos(req.user.id);
+  const { data: memberships, error: errorMembresias } = await supabase
     .from('event_members')
     .select('evento_id')
     .eq('user_id', req.user.id)
     .eq('status', 'active');
+  if (errorMembresias) return res.status(500).json({ error: errorMembresias.message });
 
   const memberEventIds = (memberships || []).map(m => m.evento_id);
 
   let query = supabase
     .from('eventos')
     .select('*, categoria:categorias(slug, nombre)', { count: 'exact' })
-    .or(`owner_id.eq.${req.user.id}${memberEventIds.length ? `,id.in.(${memberEventIds.join(',')})` : ''}`)
     .is('deleted_at', null)
     .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
     .range(tramo.desde, tramo.hasta);
+  if (!esSoporte) {
+    const miembros = memberEventIds.length ? `,id.in.(${memberEventIds.join(',')})` : '';
+    query = query.or(`owner_id.eq.${req.user.id}${miembros}`);
+  }
 
   /* Por palabras, como las demas listas: «summit tech» encuentra «TechNova
      Summit» aunque no este escrito en ese orden. */
@@ -164,11 +171,11 @@ router.get('/', sesion('Los eventos propios y aquellos donde la persona es miemb
     esMiembro: memberSet.has(e.id),
   }));
 
-  res.json({ eventos, ...datosDelTramo(tramo, count) });
+  res.json({ eventos, ...datosDelTramo(tramo, count), ...(esSoporte ? { esSoporte: true } : {}) });
 });
 
-/* GET /eventos/:id — evento del owner O de un miembro activo */
-router.get('/:id', sesion('Lee un evento del panel: el dueño siempre, y un miembro activo del equipo. Se comprueba dentro contra owner_id y event_members.'), async (req, res) => {
+/* GET /eventos/:id — detalle para cuentas con acceso al panel */
+router.get('/:id', sesion('Lee un evento del panel para su dueño, soporte o un miembro activo del equipo.'), async (req, res) => {
   const { data, error } = await supabase
     .from('eventos')
     /* `ticket_types` tambien: el panel decide con ellos si avisar de que el
@@ -186,9 +193,13 @@ router.get('/:id', sesion('Lee un evento del panel: el dueño siempre, y un miem
   /* Las zonas viajan dentro del evento aunque ya no vivan en `page_json`
      (0092): el panel las busca ahí en cuatro pantallas. */
   const conTodo = await conZonas(data);
-
-  if (String(data.owner_id) === String(req.user.id)) {
-    return res.json({ evento: conSitio(conTodo), soyOwner: true, permisos: ['*'] });
+  const soyOwner = String(data.owner_id) === String(req.user.id);
+  const esSoporte = esSoporteDeEventos(req.user.id);
+  if (soyOwner || esSoporte) {
+    return res.json({
+      evento: conSitio(conTodo), soyOwner, permisos: ['*'],
+      ...(esSoporte && !soyOwner ? { mi_rol: 'Soporte' } : {}),
+    });
   }
 
   const { data: m } = await supabase
@@ -368,7 +379,7 @@ router.patch('/:id', sesion('Editar el evento: lo comprueba puedeEditarEvento / 
   /* Los permisos del miembro, para el recorte de `page_json` de más abajo. El
      dueño llega aquí con `null` y eso significa «todas las claves». */
   let permisosDelMiembro = null;
-  if (actual.owner_id !== req.user.id) {
+  if (actual.owner_id !== req.user.id && !esSoporteDeEventos(req.user.id)) {
     const { data: m } = await supabase
       .from('event_members')
       .select(SELECT_PERMISOS)
@@ -579,7 +590,7 @@ async function puedeEditarEvento(req, eventoId) {
   const { data: ev } = await supabase
     .from('eventos').select('id, owner_id').eq('id', eventoId).is('deleted_at', null).maybeSingle();
   if (!ev) return { ok: false, status: 404, error: 'Evento no encontrado.' };
-  if (ev.owner_id === req.user.id) return { ok: true };
+  if (ev.owner_id === req.user.id || esSoporteDeEventos(req.user.id)) return { ok: true };
 
   const { data: m } = await supabase
     .from('event_members')

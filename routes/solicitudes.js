@@ -10,6 +10,7 @@
 const express = require('express');
 const supabase = require('../lib/supabase.js');
 const { verifySupabaseJWT } = require('../middleware/auth.js');
+const { esSoporteDeEventos } = require('../lib/soporteEventos.js');
 const { notificar } = require('../lib/notificar.js');
 
 const { sesion, permisosDeMiembro, SELECT_PERMISOS } = require('../core/permisos');
@@ -55,7 +56,7 @@ async function assertAccess(eventoId, userId) {
   const { data: ev } = await supabase
     .from('eventos').select('id, owner_id, titulo').eq('id', eventoId).maybeSingle();
   if (!ev) throw new Error('Evento no encontrado.');
-  if (ev.owner_id === userId) return { ev, isOwner: true, puedeAtender: true };
+  if (ev.owner_id === userId || esSoporteDeEventos(userId)) return { ev, isOwner: ev.owner_id === userId, puedeAtender: true };
   const { data: m } = await supabase
     .from('event_members')
     .select(`id, ${SELECT_PERMISOS}`)
@@ -200,7 +201,7 @@ router.get('/eventos/:eventoId/solicitudes', sesion('Es del equipo del evento: l
       .select('*, autor:profiles!autor_id(id, nombre, avatar_url)')
       .eq('evento_id', req.params.eventoId)
       .order('created_at', { ascending: false });
-    if (!isOwner) q = q.eq('autor_id', req.user.id);
+    if (!isOwner && !esSoporteDeEventos(req.user.id)) q = q.eq('autor_id', req.user.id);
     const { data, error } = await q;
     if (error) return res.status(500).json({ error: error.message });
     res.json({ solicitudes: data || [], soyOwner: isOwner });

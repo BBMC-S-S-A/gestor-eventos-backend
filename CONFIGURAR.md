@@ -106,6 +106,11 @@ Passenger las lee al reiniciar la aplicación, no al guardarlas.
 | `GOOGLE_CLIENT_SECRET` | el de Supabase | Consola de Google |
 | `GOOGLE_AUTH_REDIRECT` | `https://<api>/auth/google/callback` | Paso 5 |
 | `FRONTEND_URL` | `https://<app>` | Ya debería estar |
+| `GESTEK_SOPORTE_USUARIOS` | UUID de cada cuenta interna, separados por comas | Identificador de la cuenta en la autenticación activa |
+
+### Acceso de soporte
+
+En Supabase, el UUID de la cuenta se encuentra en **Authentication → Users**. Al configurar `GESTEK_SOPORTE_USUARIOS` y reiniciar la API, esa cuenta puede listar y administrar los eventos actuales y futuros desde **Eventos**. Cada cambio registra al usuario de soporte en las operaciones auditadas. Para retirar el acceso, quita su UUID de la variable y reinicia la API. Las acciones reservadas al propietario, como eliminar o duplicar un evento, siguen asociadas a su cuenta.
 
 El secreto:
 

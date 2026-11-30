@@ -7,6 +7,7 @@
 */
 
 const express = require('express');
+const { esSoporteDeEventos } = require('../lib/soporteEventos.js');
 const supabase = require('../lib/supabase.js');
 const { verifySupabaseJWT } = require('../middleware/auth.js');
 const { BADGES } = require('../lib/gamificacion.js');
@@ -181,8 +182,7 @@ router.get('/eventos/:eventoId/ranking-equipo', sesion("Comprueba a mano que qui
     .from('eventos').select('id, owner_id').eq('id', eventoId).maybeSingle();
   if (!ev) return res.status(404).json({ error: 'Evento no encontrado.' });
 
-  const esOwner = ev.owner_id === req.user.id;
-  if (!esOwner) {
+  if (ev.owner_id !== req.user.id && !esSoporteDeEventos(req.user.id)) {
     const { data: m } = await supabase
       .from('event_members').select('id')
       .eq('evento_id', eventoId).eq('user_id', req.user.id).eq('status', 'active')

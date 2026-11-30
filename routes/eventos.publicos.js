@@ -1,4 +1,5 @@
 const express = require('express');
+const { esSoporteDeEventos } = require('../lib/soporteEventos.js');
 const crypto = require('crypto');
 const supabase = require('../lib/supabase.js');
 const contadores = require('../lib/contadores.js');
@@ -1275,11 +1276,9 @@ async (req, res) => {
     .maybeSingle();
 
   if (error) return res.status(500).json({ error: error.message });
-  /* El organizador dueño del evento SÍ puede verlo aunque esté en borrador —
-     es justo lo que necesita el botón "Ver sitio público"/preview del editor
-     de la landing. Cualquier otra persona (o nadie logueado) sigue viendo
-     404 mientras no esté publicado: el borrador no se filtra al público. */
-  const esDueño = Boolean(req.user?.id) && req.user.id === evento?.owner_id;
+  /* El dueño y soporte pueden abrir la vista previa autenticada de un borrador. */
+  const puedePrevisualizar = Boolean(req.user?.id)
+    && (req.user.id === evento?.owner_id || esSoporteDeEventos(req.user.id));
 
   /* Un evento CANCELADO no es un evento que no existe.
    *
@@ -1292,7 +1291,7 @@ async (req, res) => {
    * pública la mira, lo dice de frente y no deja comprar más. Un borrador sí
    * sigue siendo 404: ahí no hay nadie a quien avisar. */
   const cancelado = evento?.estado === 'cancelado';
-  if (!evento || (evento.estado !== 'publicado' && !cancelado && !esDueño)) {
+  if (!evento || (evento.estado !== 'publicado' && !cancelado && !puedePrevisualizar)) {
     return res.status(404).json({ error: 'Este evento no existe o no está publicado.' });
   }
   if (cancelado) evento.cancelado = true;
@@ -1658,8 +1657,8 @@ async function eventoPublicado(slug, requesterId) {
   if (!evento) return null;
   /* Igual que en /slug/:slug: el dueño puede previsualizar su borrador,
      nadie más. */
-  const esDueño = Boolean(requesterId) && requesterId === evento.owner_id;
-  if (evento.estado !== 'publicado' && !esDueño) return null;
+  const puedePrevisualizar = Boolean(requesterId) && (requesterId === evento.owner_id || esSoporteDeEventos(requesterId));
+  if (evento.estado !== 'publicado' && !puedePrevisualizar) return null;
   delete evento.owner_id;
   return evento;
 }
@@ -1888,8 +1887,9 @@ router.get('/slug/:slug/agenda', recordarParaAnonimos(paginaPublica, (req) => `a
 
   const { data: evento } = await supabase
     .from('eventos').select('id, estado, owner_id').eq('slug', slug).is('deleted_at', null).maybeSingle();
-  const esDueño = Boolean(req.user?.id) && req.user.id === evento?.owner_id;
-  if (!evento || (evento.estado !== 'publicado' && !esDueño)) return res.status(404).json({ error: 'Evento no disponible.' });
+  const puedePrevisualizar = Boolean(req.user?.id)
+    && (req.user.id === evento?.owner_id || esSoporteDeEventos(req.user.id));
+  if (!evento || (evento.estado !== 'publicado' && !puedePrevisualizar)) return res.status(404).json({ error: 'Evento no disponible.' });
 
   /* Los campos de inscripción viajan con la agenda desde la 0055/0059: la
      página pública necesita saber cuáles piden apuntarse, cuánto queda libre y

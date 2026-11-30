@@ -7,6 +7,7 @@
 */
 
 const express = require('express');
+const { esSoporteDeEventos } = require('../lib/soporteEventos.js');
 const webpush = require('web-push');
 const supabase = require('../lib/supabase.js');
 const { verifySupabaseJWT } = require('../middleware/auth.js');
@@ -190,7 +191,7 @@ router.get('/eventos/:eventoId/anuncios', verifySupabaseJWT, sesion("Comprueba a
     .from('eventos').select('id, owner_id').eq('id', eventoId).maybeSingle();
   if (!ev) return res.status(404).json({ error: 'Evento no encontrado.' });
 
-  if (ev.owner_id !== req.user.id) {
+  if (ev.owner_id !== req.user.id && !esSoporteDeEventos(req.user.id)) {
     const { data: m } = await supabase.from('event_members').select('id')
       .eq('evento_id', eventoId).eq('user_id', req.user.id).eq('status', 'active').maybeSingle();
     if (!m) return res.status(403).json({ error: 'No autorizado.' });
