@@ -67,9 +67,27 @@ module.exports = {
   VAPID_PRIVATE_KEY: process.env.VAPID_PRIVATE_KEY || null,
   VAPID_CONTACT    : process.env.VAPID_CONTACT     || 'mailto:hello@gestek.io',
 
-  /* Rate limiting (configurable por entorno) */
+  /* Rate limiting (configurable por entorno)
+
+     `RATE_LIMIT_API_MAX` se cuenta POR IP, no por usuario: el limitador global
+     se monta en `applySecurity(app)`, antes de que ninguna ruta haya mirado el
+     token, así que ahí todavía no se sabe quién pide. Y una oficina entera sale
+     a internet por una sola IP.
+
+     Con el tope anterior —300 cada 15 minutos— eso daban 20 peticiones por
+     minuto para TODA una oficina. Medido el 30-nov-2026 en la parrilla de la
+     rueda de negocios (`ParrillaRueda.jsx`): cada acción son 3 peticiones, la
+     escritura más las dos lecturas con que se refresca la parrilla. Son menos
+     de 7 movimientos por minuto entre todos los que estén conectados desde el
+     mismo sitio. Organizando el día del evento eso se pasa sin hacer nada raro,
+     y de hecho se pasó: a quien movía horarios le salió «Demasiadas
+     solicitudes».
+
+     1500 son 100 por minuto. Tres personas haciendo 10 acciones por minuto cada
+     una van por 90, así que cabe el día de montaje con margen. Lo que se sigue
+     cortando es lo que esto existe para cortar: un robot que pide miles. */
   RATE_LIMIT_AUTH_MAX   : parseInt(process.env.RATE_LIMIT_AUTH_MAX,    10) || 20,
   RATE_LIMIT_AUTH_WINDOW: parseInt(process.env.RATE_LIMIT_AUTH_WINDOW, 10) || 15,
-  RATE_LIMIT_API_MAX    : parseInt(process.env.RATE_LIMIT_API_MAX,     10) || 300,
+  RATE_LIMIT_API_MAX    : parseInt(process.env.RATE_LIMIT_API_MAX,     10) || 1500,
   RATE_LIMIT_API_WINDOW : parseInt(process.env.RATE_LIMIT_API_WINDOW,  10) || 15,
 };
