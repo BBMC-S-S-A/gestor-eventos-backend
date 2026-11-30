@@ -173,8 +173,55 @@ async function main() {
   if (process.env.JWT_SECRET) ok('JWT_SECRET configurado');
   else mal('falta JWT_SECRET: sin él los tokens no se firman de verdad');
 
-  if (config.GOOGLE_CLIENT_ID && config.GOOGLE_AUTH_REDIRECT) ok('Google configurado');
-  else aviso('Google sin configurar: «entrar con Google» quedará apagado');
+  /* Google: la gravedad la decide cuánta gente depende de él.
+   *
+   * ── Por qué esto no puede ser un aviso a secas ─────────────────────────
+   *
+   * Medido en Supabase el 30 de noviembre de 2026: de 103 cuentas, 85 no
+   * tienen contraseña. Entraron con Google y es su ÚNICA puerta. Encender
+   * `AUTH_PROPIA` con Google apagado deja fuera al 83% de la gente — y no con
+   * un error que se entienda, sino con un botón que no está.
+   *
+   * Antes esto salía como «aviso», al lado de otros avisos que de verdad se
+   * pueden ignorar. Un aviso que significa «no entra nadie» y uno que
+   * significa «revisa esto cuando puedas» no pueden verse igual.
+   *
+   * Así que se cuenta a quién afecta y se decide con eso. En una instalación
+   * donde todos tengan contraseña, Google apagado sigue siendo un aviso, que
+   * es lo correcto.
+   *
+   * ── Las TRES variables ─────────────────────────────────────────────────
+   *
+   * `modules/auth/google.js` exige `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`
+   * Y `GOOGLE_AUTH_REDIRECT`: si falta una, `configurado()` devuelve false y la
+   * puerta se cierra entera. Aquí sólo se miraban dos, así que faltar el
+   * secreto pasaba la comprobación y rompía el login igual.
+   *
+   * `GOOGLE_AUTH_REDIRECT` es además la que más fácil se queda sin poner:
+   * ni siquiera estaba en `.env.example`. */
+  const soloGoogle = await db.unaFila(
+    `SELECT COUNT(*) AS n FROM usuarios u
+      WHERE u.password_hash IS NULL
+        AND EXISTS (SELECT 1 FROM usuario_identidades i
+                     WHERE i.usuario_id = u.id AND i.proveedor = 'google')`
+  );
+  const dependen = Number(soloGoogle.n);
+
+  const faltan = [
+    ['GOOGLE_CLIENT_ID',     config.GOOGLE_CLIENT_ID],
+    ['GOOGLE_CLIENT_SECRET', config.GOOGLE_CLIENT_SECRET],
+    ['GOOGLE_AUTH_REDIRECT', config.GOOGLE_AUTH_REDIRECT],
+  ].filter(([, v]) => !v).map(([k]) => k);
+
+  if (!faltan.length) {
+    ok(`Google configurado (${dependen} cuenta(s) dependen de él para entrar)`);
+  } else if (dependen > 0) {
+    mal(`falta ${faltan.join(', ')} y hay ${dependen} cuenta(s) cuya ÚNICA forma de ` +
+        'entrar es Google: con AUTH_PROPIA encendido se quedan fuera');
+  } else {
+    aviso(`Google sin configurar (falta ${faltan.join(', ')}): ` +
+          '«entrar con Google» quedará apagado. Nadie depende de él para entrar.');
+  }
 
   console.log(fallos ? '\n✗ Hay cosas que arreglar.\n' : '\n✓ Todo en orden.\n');
   if (fallos) process.exitCode = 1;
