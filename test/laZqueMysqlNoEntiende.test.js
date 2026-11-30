@@ -35,6 +35,8 @@ const test = require('node:test');
 const assert = require('node:assert');
 
 const pg = require('../core/db/postgrest.js');
+const { _filasConInstantes: filasConInstantes } = require('../core/db/mysql.js');
+const { Types } = require('mysql2/promise');
 const { _sinLaZ: sinLaZ, _arreglarFechas: arreglarFechas, _olvidarFechas } = pg;
 
 /* Una base que dice qué columnas son de fecha y cuenta cuántas veces se lo
@@ -50,6 +52,35 @@ function baseFalsa(columnas = ['inicio', 'fin'], { falla = false } = {}) {
 }
 
 test.beforeEach(() => _olvidarFechas());
+
+test('una sesión guardada a las 9:00 y 12:00 en Bogotá conserva sus horas al leerla', async () => {
+  const campos = [
+    { name: 'inicio', columnType: Types.DATETIME },
+    { name: 'fin', columnType: Types.TIMESTAMP },
+    { name: 'dia', columnType: Types.DATE },
+    { name: 'descripcion', columnType: Types.VAR_STRING },
+  ];
+  const guardada = {
+    inicio: '2026-12-04 14:00:00.123456',
+    fin: '2026-12-04 17:00:00',
+    dia: '2026-12-04',
+    descripcion: '2026-12-04 14:00:00.123456',
+  };
+  const base = {
+    consultar: async (_sql, _params, instantesUtc) => instantesUtc
+      ? filasConInstantes([{ ...guardada }], campos) : [{ ...guardada }],
+  };
+  const { data, error } = await pg.crear({ base }).from('agenda_sessions').select('*').single();
+  assert.equal(error, null);
+  assert.deepEqual(data, {
+    ...guardada, inicio: '2026-12-04T14:00:00.123456+00:00', fin: '2026-12-04T17:00:00+00:00',
+  });
+  const reloj = new Intl.DateTimeFormat('es-CO', {
+    timeZone: 'America/Bogota', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  });
+  assert.equal(reloj.format(new Date(data.inicio)), '09:00');
+  assert.equal(reloj.format(new Date(data.fin)), '12:00');
+});
 
 /* ── El arreglo ────────────────────────────────────────────────────────── */
 

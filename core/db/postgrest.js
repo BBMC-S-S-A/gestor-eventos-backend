@@ -594,7 +594,7 @@ async function ejecutar(plan, { base = bd('datos') } = {}) {
       if (plan.soloContar) return { data: null, error: null, count: cuenta };
 
       const { sql, params } = compilar(plan);
-      filas = await base.consultar(sql, params);
+      filas = await base.consultar(sql, params, true);
 
       if (resueltos.length) {
         await adjuntarEmbebidos(filas, plan.tabla, plan.arbol.embebidos, base);
@@ -892,7 +892,7 @@ async function adjuntarEmbebidos(filas, padre, embebidos, base) {
       const hijas = await base.consultar(
         `SELECT ${cols} FROM ${ident(emb.tabla, 'un embebido')} ` +
         `WHERE ${ident(emb.colHijo, 'un embebido')} IN (${claves.map(() => '?').join(', ')})`,
-        claves);
+        claves, true);
 
       /* Los anidados: el hijo puede traer su propio hijo. */
       await adjuntarEmbebidos(hijas, emb.tabla, dentro.embebidos, base);
@@ -1191,8 +1191,8 @@ async function escribir(plan, base) {
     /* El `delete` es el único que tiene que leer ANTES: después no hay nada
        que leer. Devuelve las filas tal y como eran. */
     if (plan.accion === 'delete') {
-      const antes = await tx.consultar(...sqlYParams(
-        `SELECT ${plan.columnas} FROM ${tabla}`, plan));
+      const [select, valores] = sqlYParams(`SELECT ${plan.columnas} FROM ${tabla}`, plan);
+      const antes = await tx.consultar(select, valores, true);
       const { sql, params } = sentenciaEscritura(plan, tabla, null);
       await tx.consultar(sql, params);
       return antes;
@@ -1221,7 +1221,7 @@ async function escribir(plan, base) {
 
       return tx.consultar(
         `SELECT ${plan.columnas} FROM ${tabla} WHERE ${pkq} IN (${claves.map(() => '?').join(', ')})`,
-        claves);
+        claves, true);
     }
 
     /* insert y upsert: las claves se conocen antes de escribir —generadas o
@@ -1243,7 +1243,7 @@ async function escribir(plan, base) {
 
     return tx.consultar(
       `SELECT ${plan.columnas} FROM ${tabla} WHERE ${pkq} IN (${aLeer.map(() => '?').join(', ')})`,
-      aLeer);
+      aLeer, true);
   });
 }
 
