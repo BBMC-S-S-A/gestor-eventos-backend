@@ -181,8 +181,27 @@ router.get('/:eventoId/tickets', exige(PERMS_TICKETS), async (req, res) => {
       porTipo.get(s.ticket_type_id).push({ id: s.id, titulo: s.titulo });
     }
 
+    /* Quién puede llegar a cada entrada, para el panel y el editor de la
+       página: si tiene lista de correos (privada, sólo por invitación
+       personal), cuántos invitados, y el enlace directo de las que no la
+       tienen. Sin esto el editor enseñaba las privadas como si fueran a la
+       venta, y la lista de Boletas obligaba a abrir cada entrada para
+       encontrar su enlace. Si la consulta falla, la lista sale igual. */
+    let listas = new Map();
+    try { listas = await listasDeEntrada((data || []).map(t => t.id)); }
+    catch { /* sin acceso: la lista se sirve sin esos datos */ }
+
     res.json({
-      tickets: (data || []).map(t => ({ ...t, sesiones: porTipo.get(t.id) || [] })),
+      tickets: (data || []).map(t => {
+        const correos = listas.get(t.id) ?? null;
+        return {
+          ...t,
+          sesiones: porTipo.get(t.id) || [],
+          privada: correos !== null,
+          invitados: correos ? correos.length : 0,
+          enlace_entrada: correos === null ? firmaEnlaceEntrada(t.id) : null,
+        };
+      }),
     });
   } catch (e) {
     res.status(e.message === 'No autorizado.' ? 403 : 400).json({ error: e.message });
