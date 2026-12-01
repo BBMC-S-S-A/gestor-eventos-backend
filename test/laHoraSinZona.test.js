@@ -166,7 +166,7 @@ test('los campos de fecha se leen del esquema, no de una lista a mano', () => {
 test('están cubiertas las nueve herramientas que reciben fechas', () => {
   /* Si una deja de estarlo, es que su descripción dejó de decir «ISO 8601» —
      y entonces vuelve el desfase, sólo que en esa. */
-  const bloques = FUENTE.split(/\n  \{\n    name: '/).slice(1);
+  const bloques = FUENTE.split(/\r?\n  \{\r?\n    name: '/).slice(1);
   const conFecha = bloques.filter(b => /description: '[^']*ISO 8601/.test(b)).length;
   assert.equal(conFecha, 9, `hay ${conFecha} herramientas con fechas; se esperaban 9`);
 });

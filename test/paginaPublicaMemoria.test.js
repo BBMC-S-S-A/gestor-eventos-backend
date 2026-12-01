@@ -15,7 +15,7 @@ test('la memoria corta caduca y tiene tope', () => {
 
 test('con sesión nunca se sirve de memoria', () => {
   const f = SRC.slice(SRC.indexOf('function recordarParaAnonimos'), SRC.indexOf('const paginaPublica'));
-  assert.match(f, /if \(req\.headers\.authorization\) return next\(\);/,
+  assert.match(f, /if \(req\.headers\.authorization\) \{\s*res\.set\('Cache-Control', 'private, no-store'\);\s*return next\(\);/,
     'con sesión (el organizador previsualizando) tiene que leerse fresco');
   assert.match(f, /res\.statusCode === 200/, 'un error no se puede quedar guardado');
 });
