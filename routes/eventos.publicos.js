@@ -1,4 +1,4 @@
-const { puedeRegistrarEntrada, puedeObtenerEntrada } = require('../lib/accesoEntrada.js');
+const { puedeRegistrarEntrada, puedeObtenerEntrada, listasDeEntrada, identidadDeEntrada } = require('../lib/accesoEntrada.js');
 const express = require('express');
 const { esSoporteDeEventos } = require('../lib/soporteEventos.js');
 const crypto = require('crypto');
@@ -833,6 +833,7 @@ router.get('/expositor/:codigo', async (req, res) => {
  * lista de asistentes servida sin autenticación.
  */
 router.get('/slug/:slug/mapa', async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
   const { data: evento } = await supabase
     .from('eventos').select('id, estado, deleted_at').eq('slug', req.params.slug).maybeSingle();
   if (!evento || evento.deleted_at || evento.estado !== 'publicado') {
@@ -884,7 +885,7 @@ router.get('/slug/:slug/mapa', async (req, res) => {
     /* Las localidades con su color y su precio. En el mapa de un concierto el
        color ES el precio —«la roja son 450 mil, la azul 180»— así que sin esto
        el plano no dice lo único que hay que saber antes de elegir. */
-    localidades: await localidadesDelMapa(evento.id, [...new Set(loc.map(l => l.ticket_type_id))].filter(id => puedeObtenerEntrada(id, req.user))),
+    localidades: await localidadesDelMapa(evento.id, [...new Set(loc.map(l => l.ticket_type_id))], req.user),
     minutos_retencion: espaciosLib.MINUTOS_RETENCION,
   });
 });
@@ -896,7 +897,10 @@ router.get('/slug/:slug/mapa', async (req, res) => {
  * select fallara ENTERO y el mapa se quedara sin precios. Sin ella, cada
  * localidad recibe un color de la paleta por su posición —el organizador las
  * ordena por precio— y el plano se ve igual de bien. */
-async function localidadesDelMapa(eventoId, ids) {
+async function localidadesDelMapa(eventoId, ids, usuario) {
+  const listas = await listasDeEntrada(ids);
+  const identidad = await identidadDeEntrada(listas, usuario);
+  ids = ids.filter(id => puedeObtenerEntrada(listas.get(id), identidad));
   if (!ids.length) return [];
   const { data } = await supabase.from('ticket_types')
     .select('id, nombre, precio, currency').eq('evento_id', eventoId).in('id', ids).order('precio', { ascending: false });
@@ -1247,15 +1251,10 @@ router.post('/slug/:slug/rueda/inscribir', authLimiter, async (req, res) => {
   res.status(201).json({ ya: false, ficha: data, codigo: cod });
 });
 
-/* GET /eventos/publicos/slug/:slug
- *
- * Con 20 s de memoria para visitantes SIN sesión cuando la respuesta es la
- * misma para todos: evento publicado o cancelado. Ver `lib/memoriaCorta.js`. */
+/* Agenda y rueda conservan la memoria anónima. La landing consulta el acceso vigente. */
 const paginaPublica = memoriaCorta({ ms: 20 * 1000 });
-router.get('/slug/:slug', recordarParaAnonimos(paginaPublica,
-  (req) => `pagina|${req.params.slug}|${req.query.seccion ?? ''}`,
-  (cuerpo) => ['publicado', 'cancelado'].includes(cuerpo?.evento?.estado)),
-async (req, res) => {
+router.get('/slug/:slug', async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
   const { slug } = req.params;
 
   const { data: evento, error } = await supabase
@@ -1300,6 +1299,8 @@ async (req, res) => {
   }
   if (cancelado) evento.cancelado = true;
 
+  const listas = await listasDeEntrada((evento.ticket_types || []).map(t => t.id));
+  const identidad = await identidadDeEntrada(listas, req.user);
   evento.ticket_types = (evento.ticket_types || [])
     .filter(t => t.activo)
     /* 0127 · Las credenciales internas —montaje, prensa, proveedores— no salen
@@ -1310,7 +1311,7 @@ async (req, res) => {
        `!== false` y no `=== true` a propósito: en un servidor sin la migración
        aplicada la columna no viene y `undefined` tiene que significar visible,
        que es lo que hacen todas las boletas de hoy. */
-    .filter(t => t.visible_publico !== false && puedeObtenerEntrada(t.id, req.user))
+    .filter(t => t.visible_publico !== false && puedeObtenerEntrada(listas.get(t.id), identidad))
     .sort((a, b) => (a.orden || 0) - (b.orden || 0));
 
   /* Qué ES cada boleta: la entrada al evento, una actividad de dentro, o un
@@ -2144,7 +2145,7 @@ router.post('/slug/:slug/reservar', async (req, res) => {
   if (e2) return res.status(500).json({ error: e2.message });
   if (!tipo) return res.status(404).json({ error: 'Tipo de boleta no encontrado.' });
   if (!tipo.activo) return res.status(400).json({ error: 'Este tipo de boleta no está disponible.' });
-  if (!puedeRegistrarEntrada(tipo.id, req.user, email)) {
+  if (!await puedeRegistrarEntrada(tipo.id, req.user, email)) {
     return res.status(403).json({ error: 'Usa una cuenta con correo verificado y autorizado para esta entrada.' });
   }
 
@@ -2423,7 +2424,7 @@ router.post('/slug/:slug/waitlist', async (req, res) => {
   if (e2) return res.status(500).json({ error: e2.message });
   if (!tipo)        return res.status(404).json({ error: 'Tipo de boleta no encontrado.' });
   if (!tipo.activo) return res.status(400).json({ error: 'Este tipo de boleta no está disponible.' });
-  if (!puedeRegistrarEntrada(tipo.id, req.user, email)) {
+  if (!await puedeRegistrarEntrada(tipo.id, req.user, email)) {
     return res.status(403).json({ error: 'Usa una cuenta con correo verificado y autorizado para esta entrada.' });
   }
 

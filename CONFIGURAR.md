@@ -110,13 +110,7 @@ Passenger las lee al reiniciar la aplicación, no al guardarlas.
 
 ### Entradas restringidas por correo
 
-En la configuración privada de la API, `GESTEK_ENTRADAS_RESTRINGIDAS` es un objeto JSON cuyas claves son UUID de tipos de entrada y cuyos valores son listas de correos. Por ejemplo:
-
-```text
-{"11111111-1111-4111-8111-111111111111":["equipo@example.org"]}
-```
-
-La entrada debe tener activada la visibilidad pública para aparecer a las cuentas autorizadas. La reserva, las pasarelas y la lista de espera comprueban el correo verificado de la sesión y que coincida con el del registro. Una lista vacía bloquea el registro público de ese tipo. El cambio se aplica al reiniciar la API.
+Aplica la migración MySQL `db/migraciones/010_correos_por_entrada.sql` o la migración Postgres `db/migrations/0140_correos_por_entrada.sql` en el motor de datos correspondiente antes de desplegar la API. En GESTEK abre el editor de una entrada existente, activa **Limitar a correos autorizados** y pulsa **Guardar acceso**. Una lista vacía bloquea el registro público. Al desactivar la restricción, se vuelve a aplicar la configuración normal de visibilidad.
 
 ### Acceso de soporte
 

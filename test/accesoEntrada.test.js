@@ -1,20 +1,18 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const tipo = '11111111-1111-4111-8111-111111111111';
-const cerrado = '22222222-2222-4222-8222-222222222222';
-process.env.GESTEK_ENTRADAS_RESTRINGIDAS = JSON.stringify({ [tipo]: ['equipo@example.org'], [cerrado]: [] });
-const { puedeObtenerEntrada, puedeRegistrarEntrada } = require('../lib/accesoEntrada.js');
+const { puedeObtenerEntrada, normalizarCorreos } = require('../lib/accesoEntrada.js');
 
-test('una entrada restringida exige identidad verificada y el mismo correo al registrar', () => {
-  const usuario = { email: ' Equipo@Example.org ', email_confirmed_at: '2026-11-30' };
-  assert.equal(puedeObtenerEntrada(tipo, usuario), true);
-  assert.equal(puedeObtenerEntrada(tipo, null), false);
-  assert.equal(puedeObtenerEntrada(tipo, { email: usuario.email }), false);
-  assert.equal(puedeObtenerEntrada(cerrado, usuario), false);
-  assert.equal(puedeRegistrarEntrada(tipo, usuario, 'equipo@example.org'), true);
-  assert.equal(puedeRegistrarEntrada(tipo, usuario, 'ajeno@example.org'), false);
-  assert.equal(puedeRegistrarEntrada(tipo, null, 'equipo@example.org'), false);
-  assert.equal(puedeRegistrarEntrada(tipo, usuario), false);
-  assert.equal(puedeRegistrarEntrada('general', null), true);
+test('la lista por entrada se valida y se compara con un correo verificado', () => {
+  const lista = normalizarCorreos([' Equipo@Example.org ', 'equipo@example.org']);
+  const usuario = { email: 'equipo@example.org', email_confirmed_at: '2026-11-30' };
+  assert.deepEqual(lista, ['equipo@example.org']);
+  assert.equal(puedeObtenerEntrada(lista, usuario), true);
+  assert.equal(puedeObtenerEntrada(lista, null), false);
+  assert.equal(puedeObtenerEntrada(lista, { email: usuario.email }), false);
+  assert.equal(puedeObtenerEntrada(lista, usuario, 'otro@example.org'), false);
+  assert.equal(puedeObtenerEntrada(lista, usuario, ''), false);
+  assert.equal(puedeObtenerEntrada([], usuario), false);
+  assert.equal(puedeObtenerEntrada(null, null), true);
+  assert.throws(() => normalizarCorreos(['inválido']));
 });

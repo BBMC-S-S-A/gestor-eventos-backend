@@ -99,7 +99,7 @@ router.post('/eventos/publicos/slug/:slug/comprar-wompi', verifySupabaseJWTOptio
   const { data: tipo } = await supabase.from('ticket_types').select('*').eq('id', ticket_type_id).eq('evento_id', evento.id).maybeSingle();
   if (!tipo) return res.status(404).json({ error: 'Tipo de boleta no encontrado.' });
   if (!tipo.activo) return res.status(400).json({ error: 'Este tipo de boleta no está disponible.' });
-  if (!puedeRegistrarEntrada(tipo.id, req.user, email)) {
+  if (!await puedeRegistrarEntrada(tipo.id, req.user, email)) {
     return res.status(403).json({ error: 'Usa una cuenta con correo verificado y autorizado para esta entrada.' });
   }
   if (tipo.venta_hasta && new Date(tipo.venta_hasta) < new Date()) return res.status(400).json({ error: 'La venta de este tipo de boleta ya cerró.' });
