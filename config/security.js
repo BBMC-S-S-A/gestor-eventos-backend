@@ -165,7 +165,10 @@ function sanitizeObject(obj, depth = 0) {
   if (Array.isArray(obj)) return obj.map(item => sanitizeObject(item, depth + 1));
   const clean = {};
   for (const [k, v] of Object.entries(obj)) {
-    clean[k] = typeof v === 'string' ? sanitizeInput(v) : sanitizeObject(v, depth + 1);
+    /* `html` es la página propia de un evento (lib/paginaHtml.js): puede
+       pasar de 50.000 caracteres, y cortarla a la mitad la rompe. Su tope lo
+       pone la validación de la página. */
+    clean[k] = typeof v === 'string' ? sanitizeInput(v, k === 'html' ? 300000 : 50000) : sanitizeObject(v, depth + 1);
   }
   return clean;
 }

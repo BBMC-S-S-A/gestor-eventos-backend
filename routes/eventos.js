@@ -912,6 +912,19 @@ router.delete('/:id/padron', exige(PERMS_PADRON), async (req, res) => {
  * preguntas del formulario que no, cada una con su etiqueta. Si el panel
  * calculara esto por su cuenta, un día ofrecería una casilla que el servidor
  * luego ignora —o peor, al revés—. */
+/* El prompt para que una IA haga la página propia del evento (lib/promptPagina.js).
+   Lo pide el modo desarrollador del editor de la página. */
+router.get('/:id/pagina/prompt', exige(['editar_evento']), async (req, res) => {
+  try {
+    const { promptPagina } = require('../lib/promptPagina.js');
+    const { contextoPagina } = require('../lib/contextoPagina.js');
+    res.set('Cache-Control', 'private, no-store');
+    res.json(promptPagina(await contextoPagina(req.params.id)));
+  } catch (e) {
+    res.status(e.message === 'Evento no encontrado.' ? 404 : 500).json({ error: e.message });
+  }
+});
+
 router.get('/:id/tarjeta-contacto', exige(['gestionar_acreditacion', 'editar_evento']), async (req, res) => {
   try {
     const campos = await camposDelEvento(req.params.id, { columnas: 'id, etiqueta, tipo, sensible' });
