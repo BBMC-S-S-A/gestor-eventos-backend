@@ -66,6 +66,8 @@ const CAMPOS_EDITABLES = [
   'instrucciones',
 ];
 
+const dinero = require('../lib/dineroDeBoleta.js');
+
 const CREA_VALIDO = ['nada', 'stand', 'equipo'];
 /* Del catálogo y no escrito a mano: dos listas de lo mismo se separan. */
 const ROL_VALIDO = Object.keys(require('../lib/rolDeBoleta.js').ROLES);
@@ -91,6 +93,13 @@ function sanitize(body, defaults = {}) {
         v = v || null;
         if (v !== null && !['horas', 'dias', 'semanas'].includes(v)) throw new Error('La duración va en horas, días o semanas.');
       }
+      /* El precio y el cupo eran los únicos campos de dinero sin ninguna
+         comprobación: se guardaba −50.000 sin una queja, y esa fila entra
+         después en las sumas de ingresos. Va por `lib/dineroDeBoleta.js`
+         porque la otra puerta a esta misma tabla —el agente— tenía el mismo
+         hueco, y dos arreglos sueltos se separan. */
+      if (dinero.ES_PRECIO(k)) v = dinero.validarPrecio(v, k);
+      else if (k === 'cupo')   v = dinero.validarCupo(v);
       out[k] = v;
     }
   }
