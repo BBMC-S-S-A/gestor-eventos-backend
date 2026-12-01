@@ -1,4 +1,5 @@
 const express = require('express');
+const { listasDeEntrada, normalizarCorreos } = require('../lib/accesoEntrada.js');
 const { exige, sesion } = require('../core/permisos');
 const supabase = require('../lib/supabase.js');
 const { verifySupabaseJWT } = require('../middleware/auth.js');
@@ -218,6 +219,37 @@ router.post('/:eventoId/tickets', exige(PERMS_TICKETS), async (req, res) => {
   } catch (e) {
     res.status(e.message === 'No autorizado.' ? 403 : 400).json({ error: e.message });
   }
+});
+
+router.get('/:eventoId/tickets/:ticketId/acceso', exige(PERMS_TICKETS), async (req, res) => {
+  const { eventoId, ticketId } = req.params;
+  const { data: tipo, error } = await supabase.from('ticket_types')
+    .select('id').eq('evento_id', eventoId).eq('id', ticketId).maybeSingle();
+  if (error) return res.status(500).json({ error: 'No se pudo consultar la entrada.' });
+  if (!tipo) return res.status(404).json({ error: 'Entrada no encontrada.' });
+  const listas = await listasDeEntrada([ticketId]);
+  res.set('Cache-Control', 'private, no-store');
+  res.json({ correos: listas.get(ticketId) ?? null });
+});
+
+router.put('/:eventoId/tickets/:ticketId/acceso', exige(PERMS_TICKETS), async (req, res) => {
+  const { eventoId, ticketId } = req.params;
+  let correos;
+  try { correos = normalizarCorreos(req.body?.correos); }
+  catch (error) { return res.status(400).json({ error: error.message }); }
+
+  const { data: tipo, error } = await supabase.from('ticket_types')
+    .select('id').eq('evento_id', eventoId).eq('id', ticketId).maybeSingle();
+  if (error) return res.status(500).json({ error: 'No se pudo consultar la entrada.' });
+  if (!tipo) return res.status(404).json({ error: 'Entrada no encontrada.' });
+
+  const { error: fallo } = await supabase.from('acceso_tipos_boleta')
+    .upsert({ ticket_type_id: ticketId, correos }, { onConflict: 'ticket_type_id' });
+  if (fallo) return res.status(500).json({ error: 'No se pudo guardar el acceso.' });
+  auditar(req, eventoId, 'ticket.acceso', {
+    entidad: 'ticket', entidadId: ticketId, detalle: { restringida: correos !== null, cantidad: correos?.length || 0 },
+  });
+  res.json({ correos });
 });
 
 /* PATCH /eventos/:eventoId/tickets/:ticketId */
