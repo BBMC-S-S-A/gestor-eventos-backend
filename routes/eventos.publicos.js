@@ -1,4 +1,4 @@
-const { puedeRegistrarEntrada, puedeObtenerEntrada, listasDeEntrada, identidadDeEntrada, resolverInvitaciones } = require('../lib/accesoEntrada.js');
+const { puedeRegistrarEntrada, puedeObtenerEntrada, listasDeEntrada, identidadDeEntrada, resolverEnlaceEntrada, resolverInvitaciones } = require('../lib/accesoEntrada.js');
 const express = require('express');
 const { esSoporteDeEventos } = require('../lib/soporteEventos.js');
 const crypto = require('crypto');
@@ -1314,6 +1314,16 @@ router.get('/slug/:slug', async (req, res) => {
       ticket_type_id: invitacion.tipoIds[0],
     };
   }
+  /* `?entrada=` es el enlace de UNA entrada para cualquiera que lo tenga (ver
+     `firmaEnlaceEntrada`): abre una entrada escondida de la página, o lleva
+     directo al formulario de una visible. Las de lista de correos quedan
+     fuera —ésas son sólo por invitación personal—. */
+  const porEnlace = req.query.entrada
+    ? resolverEnlaceEntrada(
+      (evento.ticket_types || []).filter(t => t.activo && listas.get(t.id) == null).map(t => t.id),
+      String(req.query.entrada))
+    : null;
+  if (porEnlace) evento.enlace_entrada = { ticket_type_id: porEnlace };
   evento.ticket_types = (evento.ticket_types || [])
     .filter(t => t.activo)
     /* 0127 · Las credenciales internas —montaje, prensa, proveedores— no salen
@@ -1324,7 +1334,7 @@ router.get('/slug/:slug', async (req, res) => {
        `!== false` y no `=== true` a propósito: en un servidor sin la migración
        aplicada la columna no viene y `undefined` tiene que significar visible,
        que es lo que hacen todas las boletas de hoy. */
-    .filter(t => invitacion?.tipoIds.includes(t.id)
+    .filter(t => invitacion?.tipoIds.includes(t.id) || t.id === porEnlace
       /* Una entrada con lista de correos es PRIVADA: no sale en la página
          para nadie —ni para un invitado con sesión iniciada—, sólo por su
          enlace personal (1 de diciembre de 2026: «que no aparezca nunca y

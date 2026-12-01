@@ -1,5 +1,5 @@
 const express = require('express');
-const { firmaInvitacionOrg, listasDeEntrada, normalizarCorreos } = require('../lib/accesoEntrada.js');
+const { firmaEnlaceEntrada, firmaInvitacionOrg, listasDeEntrada, normalizarCorreos } = require('../lib/accesoEntrada.js');
 const { exige, sesion } = require('../core/permisos');
 const supabase = require('../lib/supabase.js');
 const { verifySupabaseJWT } = require('../middleware/auth.js');
@@ -243,6 +243,9 @@ router.get('/:eventoId/tickets/:ticketId/acceso', exige(PERMS_TICKETS), async (r
     enlaces: correos && puedeFirmar
       ? correos.map(email => ({ email, token: firmaInvitacionOrg(ev.owner_id, email) }))
       : null,
+    /* El enlace de la entrada para quien lo tenga (`?entrada=`). Con lista de
+       correos no se da: esa entrada sólo se abre con el enlace personal. */
+    enlace_entrada: correos == null ? firmaEnlaceEntrada(ticketId) : null,
     sin_secreto: !puedeFirmar,
   });
 });
