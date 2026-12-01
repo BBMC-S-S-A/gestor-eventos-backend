@@ -4,7 +4,7 @@
 const { test, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const { firmaInvitacion, resolverInvitacion } = require('../lib/accesoEntrada.js');
+const { firmaInvitacion, resolverInvitacion, firmaInvitacionOrg, resolverInvitaciones } = require('../lib/accesoEntrada.js');
 
 let antes;
 beforeEach(() => { antes = { ...process.env }; process.env.INVITACION_SECRET = 'secreto-de-prueba'; });
@@ -55,8 +55,9 @@ test('el correo no viaja en el enlace', () => {
 
 test('la landing y el registro usan la invitación', () => {
   const rutas = fs.readFileSync(require.resolve('../routes/eventos.publicos.js'), 'utf8');
-  assert.match(rutas, /resolverInvitacion\(listas, String\(req\.query\.inv\)\)/);
-  assert.match(rutas, /invitado = resolverInvitacion\(listas, String\(req\.body\.invitacion\)\)/);
+  assert.match(rutas, /resolverInvitaciones\(listas, evento\.owner_id, String\(req\.query\.inv\)\)/);
+  assert.match(rutas, /const r = resolverInvitaciones\(listas, evento\.owner_id, String\(req\.body\.invitacion\)\);/);
+  assert.match(rutas, /invitado = r && r\.tipoIds\.includes\(tipo\.id\) \? r : null;/);
   assert.match(rutas, /Esta invitación es para otro correo/);
   assert.match(rutas, /Esta invitación ya se usó/);
   // Sin invitación, la regla de la cuenta verificada sigue igual.
@@ -74,7 +75,45 @@ test('el registro con invitación no usa la forma de `not in` que MySQL no acept
 test('una entrada con lista no sale en la página para nadie, sólo con su enlace', () => {
   const rutas = fs.readFileSync(require.resolve('../routes/eventos.publicos.js'), 'utf8');
   const landing = rutas.slice(rutas.indexOf("const invitacion = req.query.inv"), rutas.indexOf('.sort((a, b) => (a.orden || 0) - (b.orden || 0));'));
-  assert.match(landing, /invitacion\?\.tipoId === t\.id/);
+  assert.match(landing, /invitacion\?\.tipoIds\.includes\(t\.id\)/);
   assert.match(landing, /t\.visible_publico !== false && listas\.get\(t\.id\) == null/);
   assert.doesNotMatch(landing.replace(/\/\*[\s\S]*?\*\//g, ''), /puedeObtenerEntrada/);
+});
+
+/* ── Un enlace por invitado (organizador + correo) ────────────────────── */
+const ORG = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+const OTRA_ORG = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+
+test('un solo enlace abre TODAS las entradas del correo', () => {
+  const t = firmaInvitacionOrg(ORG, 'ana@feria.co');
+  assert.match(t, /^[A-Za-z0-9_-]{32}$/);
+  const r = resolverInvitaciones(listas(), ORG, t);
+  assert.equal(r.email, 'ana@feria.co');
+  assert.deepEqual(r.tipoIds.sort(), [TIPO_A, TIPO_B].sort());
+  // Beto sólo está en A.
+  assert.deepEqual(resolverInvitaciones(listas(), ORG, firmaInvitacionOrg(ORG, 'beto@feria.co')).tipoIds, [TIPO_A]);
+});
+
+test('el enlace es del organizador: no abre eventos de otro', () => {
+  const t = firmaInvitacionOrg(OTRA_ORG, 'ana@feria.co');
+  assert.equal(resolverInvitaciones(listas(), ORG, t), null);
+});
+
+test('los enlaces por entrada ya enviados siguen valiendo', () => {
+  const vieja = firmaInvitacion(TIPO_B, 'ana@feria.co');
+  assert.deepEqual(resolverInvitaciones(listas(), ORG, vieja), { email: 'ana@feria.co', tipoIds: [TIPO_B] });
+});
+
+test('quitar el correo de todas las listas invalida el enlace único', () => {
+  const t = firmaInvitacionOrg(ORG, 'beto@feria.co');
+  assert.equal(resolverInvitaciones(new Map([[TIPO_A, ['ana@feria.co']]]), ORG, t), null);
+});
+
+test('la página «Tus invitaciones» junta los eventos del organizador', () => {
+  const rutas = fs.readFileSync(require.resolve('../routes/eventos.publicos.js'), 'utf8');
+  assert.match(rutas, /router\.get\('\/slug\/:slug\/invitaciones', authLimiter,/);
+  assert.match(rutas, /\.eq\('owner_id', base\.owner_id\)/);
+  assert.match(rutas, /resolverInvitaciones\(listas, base\.owner_id, token\)/);
+  const tickets = fs.readFileSync(require.resolve('../routes/tickets.js'), 'utf8');
+  assert.match(tickets, /token: firmaInvitacionOrg\(ev\.owner_id, email\)/);
 });

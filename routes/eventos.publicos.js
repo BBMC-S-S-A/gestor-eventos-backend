@@ -1,4 +1,4 @@
-const { puedeRegistrarEntrada, puedeObtenerEntrada, listasDeEntrada, identidadDeEntrada, resolverInvitacion } = require('../lib/accesoEntrada.js');
+const { puedeRegistrarEntrada, puedeObtenerEntrada, listasDeEntrada, identidadDeEntrada, resolverInvitaciones } = require('../lib/accesoEntrada.js');
 const express = require('express');
 const { esSoporteDeEventos } = require('../lib/soporteEventos.js');
 const crypto = require('crypto');
@@ -1303,8 +1303,17 @@ router.get('/slug/:slug', async (req, res) => {
   /* `?inv=` es el enlace personal de un invitado (ver `resolverInvitacion`).
      Le enseña SU entrada aunque no tenga sesión, aunque la entrada esté fuera
      de la lista pública, y le dice a la página con qué correo se registra. */
-  const invitacion = req.query.inv ? resolverInvitacion(listas, String(req.query.inv)) : null;
-  if (invitacion) evento.invitacion = { ticket_type_id: invitacion.tipoId, email: invitacion.email };
+  /* Un mismo enlace puede abrir VARIAS entradas del evento (ver
+     `resolverInvitaciones`): `ticket_type_ids` las trae todas, y
+     `ticket_type_id` —la primera— queda por los clientes que leen sólo una. */
+  const invitacion = req.query.inv ? resolverInvitaciones(listas, evento.owner_id, String(req.query.inv)) : null;
+  if (invitacion) {
+    evento.invitacion = {
+      email: invitacion.email,
+      ticket_type_ids: invitacion.tipoIds,
+      ticket_type_id: invitacion.tipoIds[0],
+    };
+  }
   evento.ticket_types = (evento.ticket_types || [])
     .filter(t => t.activo)
     /* 0127 · Las credenciales internas —montaje, prensa, proveedores— no salen
@@ -1315,7 +1324,7 @@ router.get('/slug/:slug', async (req, res) => {
        `!== false` y no `=== true` a propósito: en un servidor sin la migración
        aplicada la columna no viene y `undefined` tiene que significar visible,
        que es lo que hacen todas las boletas de hoy. */
-    .filter(t => invitacion?.tipoId === t.id
+    .filter(t => invitacion?.tipoIds.includes(t.id)
       /* Una entrada con lista de correos es PRIVADA: no sale en la página
          para nadie —ni para un invitado con sesión iniciada—, sólo por su
          enlace personal (1 de diciembre de 2026: «que no aparezca nunca y
@@ -2071,6 +2080,49 @@ router.get('/slug/:slug/rueda', recordarParaAnonimos(paginaPublica, (req) => `ru
   });
 });
 
+/* GET /eventos/publicos/slug/:slug/invitaciones?inv=<token>
+ *
+ * La página «Tus invitaciones»: todos los eventos del MISMO organizador del
+ * evento `:slug` donde el correo de ese enlace tiene una entrada privada, con
+ * sus entradas. Un solo enlace por invitado, aunque esté invitado a varias
+ * entradas o a varios eventos (1 de diciembre de 2026).
+ *
+ * El slug sólo dice DE QUÉ ORGANIZADOR es el enlace —para no poner su id en
+ * la URL—; la lista sale de todos sus eventos publicados. */
+router.get('/slug/:slug/invitaciones', authLimiter, async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  const token = String(req.query.inv || '');
+  const { data: base } = await supabase
+    .from('eventos').select('owner_id').eq('slug', req.params.slug).is('deleted_at', null).maybeSingle();
+  if (!base?.owner_id) return res.status(404).json({ error: 'Este enlace de invitación no es válido.' });
+
+  const { data: eventos, error } = await supabase
+    .from('eventos')
+    .select('id, slug, titulo, cover_url, fecha_inicio, fecha_fin, timezone, location_nombre, estado, ticket_types(id, nombre, activo)')
+    .eq('owner_id', base.owner_id)
+    .eq('estado', 'publicado')
+    .is('deleted_at', null);
+  if (error) return res.status(500).json({ error: 'No se pudieron consultar las invitaciones.' });
+
+  const tipos = (eventos || []).flatMap(e => (e.ticket_types || []).filter(t => t.activo));
+  const listas = await listasDeEntrada(tipos.map(t => t.id));
+  const r = resolverInvitaciones(listas, base.owner_id, token);
+  if (!r) return res.status(404).json({ error: 'Este enlace de invitación no es válido o ya no está vigente.' });
+
+  const invitaciones = (eventos || [])
+    .map(e => ({
+      slug: e.slug, titulo: e.titulo, cover_url: e.cover_url,
+      fecha_inicio: e.fecha_inicio, fecha_fin: e.fecha_fin, timezone: e.timezone,
+      location_nombre: e.location_nombre,
+      entradas: (e.ticket_types || []).filter(t => t.activo && r.tipoIds.includes(t.id))
+        .map(t => ({ id: t.id, nombre: t.nombre })),
+    }))
+    .filter(e => e.entradas.length)
+    .sort((a, b) => String(a.fecha_inicio || '').localeCompare(String(b.fecha_inicio || '')));
+
+  res.json({ email: r.email, invitaciones });
+});
+
 /* POST /eventos/publicos/invitacion-pendiente { email }
    Por POST y no por GET: el correo iba en la query string y quedaba escrito en
    los logs de acceso del servidor. Lleva authLimiter porque contesta sobre
@@ -2165,8 +2217,9 @@ router.post('/slug/:slug/reservar', async (req, res) => {
   let invitado = null;
   if (req.body.invitacion) {
     const listas = await listasDeEntrada([tipo.id]);
-    invitado = resolverInvitacion(listas, String(req.body.invitacion));
-    if (!invitado || invitado.tipoId !== tipo.id) {
+    const r = resolverInvitaciones(listas, evento.owner_id, String(req.body.invitacion));
+    invitado = r && r.tipoIds.includes(tipo.id) ? r : null;
+    if (!invitado) {
       return res.status(403).json({ error: 'Este enlace de invitación ya no es válido. Pídele uno nuevo a la organización.' });
     }
     if (String(email || '').trim().toLowerCase() !== invitado.email) {

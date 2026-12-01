@@ -1,5 +1,5 @@
 const express = require('express');
-const { firmaInvitacion, listasDeEntrada, normalizarCorreos } = require('../lib/accesoEntrada.js');
+const { firmaInvitacionOrg, listasDeEntrada, normalizarCorreos } = require('../lib/accesoEntrada.js');
 const { exige, sesion } = require('../core/permisos');
 const supabase = require('../lib/supabase.js');
 const { verifySupabaseJWT } = require('../middleware/auth.js');
@@ -229,14 +229,20 @@ router.get('/:eventoId/tickets/:ticketId/acceso', exige(PERMS_TICKETS), async (r
   if (!tipo) return res.status(404).json({ error: 'Entrada no encontrada.' });
   const listas = await listasDeEntrada([ticketId]);
   const correos = listas.get(ticketId) ?? null;
+  const { data: ev } = await supabase.from('eventos').select('owner_id, slug').eq('id', eventoId).maybeSingle();
   res.set('Cache-Control', 'private, no-store');
-  /* El enlace personal de cada invitado (ver `firmaInvitacion`). Sólo el
-     token: la dirección de la página la arma el panel, que sabe el dominio.
-     `null` si el servidor no tiene secreto estable con qué firmar. */
-  const puedeFirmar = Boolean(firmaInvitacion(ticketId, 'x@x.x'));
+  /* El enlace personal de cada invitado: UNO por correo y organizador (ver
+     `firmaInvitacionOrg`), el mismo que sale en las demás entradas y eventos
+     de este organizador donde esté ese correo. Sólo el token y el slug: la
+     dirección la arma el panel, que sabe el dominio. `null` si el servidor
+     no tiene secreto estable con qué firmar. */
+  const puedeFirmar = Boolean(firmaInvitacionOrg(ev?.owner_id, 'x@x.x'));
   res.json({
     correos,
-    enlaces: correos && puedeFirmar ? correos.map(email => ({ email, token: firmaInvitacion(ticketId, email) })) : null,
+    slug: ev?.slug || null,
+    enlaces: correos && puedeFirmar
+      ? correos.map(email => ({ email, token: firmaInvitacionOrg(ev.owner_id, email) }))
+      : null,
     sin_secreto: !puedeFirmar,
   });
 });
