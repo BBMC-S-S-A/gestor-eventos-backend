@@ -1,4 +1,4 @@
-const { puedeRegistrarEntrada, puedeObtenerEntrada, listasDeEntrada, identidadDeEntrada } = require('../lib/accesoEntrada.js');
+const { puedeRegistrarEntrada, puedeObtenerEntrada, listasDeEntrada, identidadDeEntrada, resolverInvitacion } = require('../lib/accesoEntrada.js');
 const express = require('express');
 const { esSoporteDeEventos } = require('../lib/soporteEventos.js');
 const crypto = require('crypto');
@@ -1301,6 +1301,11 @@ router.get('/slug/:slug', async (req, res) => {
 
   const listas = await listasDeEntrada((evento.ticket_types || []).map(t => t.id));
   const identidad = await identidadDeEntrada(listas, req.user);
+  /* `?inv=` es el enlace personal de un invitado (ver `resolverInvitacion`).
+     Le enseña SU entrada aunque no tenga sesión, aunque la entrada esté fuera
+     de la lista pública, y le dice a la página con qué correo se registra. */
+  const invitacion = req.query.inv ? resolverInvitacion(listas, String(req.query.inv)) : null;
+  if (invitacion) evento.invitacion = { ticket_type_id: invitacion.tipoId, email: invitacion.email };
   evento.ticket_types = (evento.ticket_types || [])
     .filter(t => t.activo)
     /* 0127 · Las credenciales internas —montaje, prensa, proveedores— no salen
@@ -1311,7 +1316,8 @@ router.get('/slug/:slug', async (req, res) => {
        `!== false` y no `=== true` a propósito: en un servidor sin la migración
        aplicada la columna no viene y `undefined` tiene que significar visible,
        que es lo que hacen todas las boletas de hoy. */
-    .filter(t => t.visible_publico !== false && puedeObtenerEntrada(listas.get(t.id), identidad))
+    .filter(t => invitacion?.tipoId === t.id
+      || (t.visible_publico !== false && puedeObtenerEntrada(listas.get(t.id), identidad)))
     .sort((a, b) => (a.orden || 0) - (b.orden || 0));
 
   /* Qué ES cada boleta: la entrada al evento, una actividad de dentro, o un
@@ -2145,7 +2151,30 @@ router.post('/slug/:slug/reservar', async (req, res) => {
   if (e2) return res.status(500).json({ error: e2.message });
   if (!tipo) return res.status(404).json({ error: 'Tipo de boleta no encontrado.' });
   if (!tipo.activo) return res.status(400).json({ error: 'Este tipo de boleta no está disponible.' });
-  if (!await puedeRegistrarEntrada(tipo.id, req.user, email)) {
+
+  /* Enlace personal de invitación: sustituye a la cuenta verificada, pero
+     sólo para ESA entrada y ESE correo. El correo con el que se registra es
+     el de la invitación —la página lo fija—, y si ya se usó no se vuelve a
+     entregar la boleta: quien recibiera el enlace reenviado se llevaría el QR
+     de otro. */
+  let invitado = null;
+  if (req.body.invitacion) {
+    const listas = await listasDeEntrada([tipo.id]);
+    invitado = resolverInvitacion(listas, String(req.body.invitacion));
+    if (!invitado || invitado.tipoId !== tipo.id) {
+      return res.status(403).json({ error: 'Este enlace de invitación ya no es válido. Pídele uno nuevo a la organización.' });
+    }
+    if (String(email || '').trim().toLowerCase() !== invitado.email) {
+      return res.status(403).json({ error: 'Esta invitación es para otro correo.' });
+    }
+    const { count: usada } = await supabase
+      .from('tickets').select('id', { count: 'exact', head: true })
+      .eq('evento_id', evento.id).eq('ticket_type_id', tipo.id).eq('guest_email', invitado.email)
+      .not('estado', 'in', '(invalido,cancelado,reembolsado)');
+    if (usada) {
+      return res.status(409).json({ error: 'Esta invitación ya se usó. La boleta se envió al correo invitado.', ya_usada: true });
+    }
+  } else if (!await puedeRegistrarEntrada(tipo.id, req.user, email)) {
     return res.status(403).json({ error: 'Usa una cuenta con correo verificado y autorizado para esta entrada.' });
   }
 
