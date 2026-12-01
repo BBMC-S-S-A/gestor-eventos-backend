@@ -2170,7 +2170,10 @@ router.post('/slug/:slug/reservar', async (req, res) => {
     const { count: usada } = await supabase
       .from('tickets').select('id', { count: 'exact', head: true })
       .eq('evento_id', evento.id).eq('ticket_type_id', tipo.id).eq('guest_email', invitado.email)
-      .not('estado', 'in', '(invalido,cancelado,reembolsado)');
+      /* Lista y no la cadena `'(a,b)'` de PostgREST: la capa de MySQL
+         (`core/db/postgrest.js`, `enLista`) sólo acepta listas y con la cadena
+         lanzaba, y el registro con invitación daba 500. */
+      .not('estado', 'in', ['invalido', 'cancelado', 'reembolsado']);
     if (usada) {
       return res.status(409).json({ error: 'Esta invitación ya se usó. La boleta se envió al correo invitado.', ya_usada: true });
     }
