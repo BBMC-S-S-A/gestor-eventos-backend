@@ -38,3 +38,12 @@ test('el panel recibe el enlace sólo de las entradas sin lista de correos', () 
   const rutas = fs.readFileSync(require.resolve('../routes/tickets.js'), 'utf8');
   assert.match(rutas, /enlace_entrada: correos == null \? firmaEnlaceEntrada\(ticketId\) : null/);
 });
+
+test('la lista de boletas del panel dice cuáles son privadas y trae el enlace de las demás', () => {
+  const rutas = fs.readFileSync(require.resolve('../routes/tickets.js'), 'utf8');
+  const lista = rutas.slice(rutas.indexOf("router.get('/:eventoId/tickets',"), rutas.indexOf("router.post('/:eventoId/tickets',"));
+  assert.match(lista, /listasDeEntrada\(\(data \|\| \[\]\)\.map\(t => t\.id\)\)/);
+  assert.match(lista, /privada: correos !== null/);
+  assert.match(lista, /invitados: correos \? correos\.length : 0/);
+  assert.match(lista, /enlace_entrada: correos === null \? firmaEnlaceEntrada\(t\.id\) : null/);
+});
