@@ -578,12 +578,16 @@ router.get('/:eventoId/derechos/:derechoId/recuento', exige(PERMS_LEER), async (
  * el almuerzo de una boleta que no existe, y contarlas hace que «faltan 12»
  * mande a alguien a buscar a gente que no está. */
 const NO_CUENTAN = ['invalido', 'reembolsado'];
+/* Como LISTA en `.not('estado', 'in', …)`, no como la cadena `'(a,b)'` de
+   PostgREST: la capa de MySQL (`enLista` en core/db/postgrest.js) sólo acepta
+   listas, y con la cadena lanzaba. Daba 500 al contar a quién le toca un
+   derecho y al pedir los pendientes (1 de diciembre de 2026). */
 
 async function cuantosTienenDerecho(eventoId, derecho) {
   const tipos = Array.isArray(derecho.aplica_tipos) ? derecho.aplica_tipos : [];
 
   let q = supabase.from('tickets').select('id').eq('evento_id', eventoId)
-    .not('estado', 'in', `(${NO_CUENTAN.join(',')})`);
+    .not('estado', 'in', NO_CUENTAN);
   if (tipos.length) q = q.in('ticket_type_id', tipos);
   const { data: boletas } = await q;
   const ids = (boletas || []).map(t => t.id);
@@ -617,7 +621,7 @@ router.get('/:eventoId/derechos/:derechoId/pendientes', exige(PERMS_LEER), async
     let qb = supabase.from('tickets')
       .select('id, codigo, guest_nombre, guest_email')
       .eq('evento_id', eventoId)
-      .not('estado', 'in', `(${NO_CUENTAN.join(',')})`);
+      .not('estado', 'in', NO_CUENTAN);
     if (tipos.length) qb = qb.in('ticket_type_id', tipos);
     const { data: boletas } = await qb;
     const ids = (boletas || []).map(t => t.id);
