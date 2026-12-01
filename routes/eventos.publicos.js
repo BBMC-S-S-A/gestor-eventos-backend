@@ -3,6 +3,10 @@ const express = require('express');
 const { esSoporteDeEventos } = require('../lib/soporteEventos.js');
 const crypto = require('crypto');
 const supabase = require('../lib/supabase.js');
+const { cabecerasPagina, datosPublicos, documentoPagina, documentoVistaPrevia, sinHtml } = require('../lib/paginaHtml.js');
+/* Los mismos orígenes que CORS (incluye los de desarrollo): son los únicos
+   que pueden meter la página propia en un iframe. */
+const { ALLOWED_ORIGINS } = require('../config/security.js');
 const contadores = require('../lib/contadores.js');
 const { precioDeCompra, consumirPromocion } = require('../lib/precioTicket.js');
 const { enlaceBoleta } = require('../lib/enlacePublico.js');
@@ -1634,7 +1638,50 @@ router.get('/slug/:slug', async (req, res) => {
   /* Y con sus zonas dentro, que desde la 0092 ya no viven en `page_json`: el
      bloque de mapa de la landing las busca ahí para poner nombre a cada punto
      del plano. */
+  /* El HTML de una página propia no viaja aquí: pesa, y la página de GESTEK
+     no lo pinta —lo pide aparte, aislado (`/slug/:slug/pagina-html/:pagina`). */
+  evento.paginas = sinHtml(evento.paginas);
   res.json({ evento: conSitio(await conZonas(evento)) });
+});
+
+/* ── Página propia en HTML (lib/paginaHtml.js) ─────────────────────────────
+ *
+ * Se sirve desde la API y no desde la página de GESTEK, con `sandbox` en la
+ * cabecera: el HTML lo escribió el organizador (o su IA) y lo ve todo el
+ * público, así que no puede correr con el origen de GESTEK. */
+router.get('/slug/:slug/pagina-html/:pagina', async (req, res) => {
+  const origenes = ALLOWED_ORIGINS;
+  const { data: evento, error } = await supabase
+    .from('eventos')
+    .select(`id, slug, titulo, fecha_inicio, fecha_fin, timezone, location_nombre, location_direccion,
+             modalidad, estado, owner_id, paginas,
+             ticket_types(id, nombre, descripcion, precio, currency, cupo, vendidos, orden, activo, visible_publico)`)
+    .eq('slug', req.params.slug)
+    .is('deleted_at', null)
+    .maybeSingle();
+  if (error) return res.status(500).type('text/plain').send('No se pudo cargar la página.');
+  const pagina = (Array.isArray(evento?.paginas) ? evento.paginas : [])
+    .find((p, i) => p?.modo === 'html' && (p.id === req.params.pagina || String(i) === req.params.pagina));
+  if (!evento || evento.estado === 'borrador' || !pagina?.html) {
+    return res.status(404).type('text/plain').send('Esta página no existe o no está publicada.');
+  }
+  let listas = new Map();
+  try { listas = await listasDeEntrada((evento.ticket_types || []).map(t => t.id)); } catch { /* sin listas */ }
+  const boletas = (evento.ticket_types || [])
+    .filter(t => t.activo && t.visible_publico !== false && listas.get(t.id) == null)
+    .sort((a, b) => (a.orden || 0) - (b.orden || 0));
+  cabecerasPagina(res, origenes);
+  res.setHeader('Cache-Control', 'public, max-age=60');
+  res.send(documentoPagina(pagina.html, datosPublicos(evento, boletas)));
+});
+
+/* La vista previa del editor: pinta el HTML que todavía no se ha guardado,
+   que le llega por `postMessage` desde el panel. */
+router.get('/pagina-html/vista', (_req, res) => {
+  const origenes = ALLOWED_ORIGINS;
+  cabecerasPagina(res, origenes);
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  res.send(documentoVistaPrevia(origenes));
 });
 
 /* Carga pública (solo lectura) de un torneo: equipos + partidos sin datos
