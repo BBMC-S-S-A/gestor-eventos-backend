@@ -70,3 +70,11 @@ test('el registro con invitación no usa la forma de `not in` que MySQL no acept
   assert.match(rutas, /\.not\('estado', 'in', \['invalido', 'cancelado', 'reembolsado'\]\)/);
   assert.doesNotMatch(rutas, /\.not\('estado', 'in', '\(/);
 });
+
+test('una entrada con lista no sale en la página para nadie, sólo con su enlace', () => {
+  const rutas = fs.readFileSync(require.resolve('../routes/eventos.publicos.js'), 'utf8');
+  const landing = rutas.slice(rutas.indexOf("const invitacion = req.query.inv"), rutas.indexOf('.sort((a, b) => (a.orden || 0) - (b.orden || 0));'));
+  assert.match(landing, /invitacion\?\.tipoId === t\.id/);
+  assert.match(landing, /t\.visible_publico !== false && listas\.get\(t\.id\) == null/);
+  assert.doesNotMatch(landing.replace(/\/\*[\s\S]*?\*\//g, ''), /puedeObtenerEntrada/);
+});
