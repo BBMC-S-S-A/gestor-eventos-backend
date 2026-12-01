@@ -1300,7 +1300,6 @@ router.get('/slug/:slug', async (req, res) => {
   if (cancelado) evento.cancelado = true;
 
   const listas = await listasDeEntrada((evento.ticket_types || []).map(t => t.id));
-  const identidad = await identidadDeEntrada(listas, req.user);
   /* `?inv=` es el enlace personal de un invitado (ver `resolverInvitacion`).
      Le enseña SU entrada aunque no tenga sesión, aunque la entrada esté fuera
      de la lista pública, y le dice a la página con qué correo se registra. */
@@ -1317,7 +1316,13 @@ router.get('/slug/:slug', async (req, res) => {
        aplicada la columna no viene y `undefined` tiene que significar visible,
        que es lo que hacen todas las boletas de hoy. */
     .filter(t => invitacion?.tipoId === t.id
-      || (t.visible_publico !== false && puedeObtenerEntrada(listas.get(t.id), identidad)))
+      /* Una entrada con lista de correos es PRIVADA: no sale en la página
+         para nadie —ni para un invitado con sesión iniciada—, sólo por su
+         enlace personal (1 de diciembre de 2026: «que no aparezca nunca y
+         que sólo salga la invitación»). Antes se le enseñaba a quien entrara
+         con un correo de la lista, y eso obligaba a marcar además «No mostrar
+         en la página pública» para que de verdad no apareciera. */
+      || (t.visible_publico !== false && listas.get(t.id) == null))
     .sort((a, b) => (a.orden || 0) - (b.orden || 0));
 
   /* Qué ES cada boleta: la entrada al evento, una actividad de dentro, o un
