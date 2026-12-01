@@ -86,6 +86,17 @@ function ajustes(nombre) {
   };
 }
 
+
+/* Lee `TINYINT(1)` como true/false (null se queda en null). El resto de
+   tipos sigue el camino normal del driver. */
+function booleanoDeTinyint(campo, siguiente) {
+  if (campo.type === 'TINY' && campo.length === 1) {
+    const v = campo.string();
+    return v === null ? null : v !== '0';
+  }
+  return siguiente();
+}
+
 function poolDe(nombre) {
   if (_pools.has(nombre)) return _pools.get(nombre);
 
@@ -140,6 +151,12 @@ function poolDe(nombre) {
        por cómo la representa el driver, un falso DIFIERE garantizado en
        cualquier columna de dinero o puntaje. */
     decimalNumbers: true,
+    /* `TINYINT(1)` como booleano, igual que PostgREST da las columnas boolean.
+       Sin esto llegaban 0/1, y todo el código —escrito contra Postgres—
+       compara con `false`: `t.visible_publico !== false` daba verdadero con un
+       0, y una entrada «privada por enlace» seguía saliendo en la página
+       pública (reportado el 1 de diciembre de 2026). */
+    typeCast: booleanoDeTinyint,
   });
 
   /* La zona de la SESIÓN, en cada conexión nueva del pool. Va aquí y no en una
@@ -278,6 +295,7 @@ async function cerrar() {
 }
 
 module.exports = {
+  booleanoDeTinyint,
   bd, bases, separadas, cerrar, NOMBRES, ajustes,
   _filasConInstantes: filasConInstantes,
   /* Atajos a `auth`, que es como se usaba esto cuando había una sola base.
