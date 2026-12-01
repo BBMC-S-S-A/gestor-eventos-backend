@@ -1,3 +1,4 @@
+const { puedeRegistrarEntrada } = require('../lib/accesoEntrada.js');
 /* GESTEK — Pagos con Mercado Pago.
    - POST /eventos/publicos/slug/:slug/comprar   — crea Preference, devuelve init_point.
    - POST /webhooks/mercadopago                  — recibe la notificación, marca ticket pagado.
@@ -186,6 +187,9 @@ router.post('/eventos/publicos/slug/:slug/comprar', verifySupabaseJWTOptional, p
   if (e2) return res.status(500).json({ error: e2.message });
   if (!tipo) return res.status(404).json({ error: 'Tipo de boleta no encontrado.' });
   if (!tipo.activo) return res.status(400).json({ error: 'Este tipo de boleta no está disponible.' });
+  if (!puedeRegistrarEntrada(tipo.id, req.user, email)) {
+    return res.status(403).json({ error: 'Usa una cuenta con correo verificado y autorizado para esta entrada.' });
+  }
   if (tipo.venta_hasta && new Date(tipo.venta_hasta) < new Date())
     return res.status(400).json({ error: 'La venta de este tipo de boleta ya cerró.' });
 

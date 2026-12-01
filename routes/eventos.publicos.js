@@ -1,3 +1,4 @@
+const { puedeRegistrarEntrada, puedeObtenerEntrada } = require('../lib/accesoEntrada.js');
 const express = require('express');
 const { esSoporteDeEventos } = require('../lib/soporteEventos.js');
 const crypto = require('crypto');
@@ -883,7 +884,7 @@ router.get('/slug/:slug/mapa', async (req, res) => {
     /* Las localidades con su color y su precio. En el mapa de un concierto el
        color ES el precio —«la roja son 450 mil, la azul 180»— así que sin esto
        el plano no dice lo único que hay que saber antes de elegir. */
-    localidades: await localidadesDelMapa(evento.id, [...new Set(loc.map(l => l.ticket_type_id))]),
+    localidades: await localidadesDelMapa(evento.id, [...new Set(loc.map(l => l.ticket_type_id))].filter(id => puedeObtenerEntrada(id, req.user))),
     minutos_retencion: espaciosLib.MINUTOS_RETENCION,
   });
 });
@@ -898,7 +899,7 @@ router.get('/slug/:slug/mapa', async (req, res) => {
 async function localidadesDelMapa(eventoId, ids) {
   if (!ids.length) return [];
   const { data } = await supabase.from('ticket_types')
-    .select('id, nombre, precio, currency').in('id', ids).order('precio', { ascending: false });
+    .select('id, nombre, precio, currency').eq('evento_id', eventoId).in('id', ids).order('precio', { ascending: false });
   if (!data?.length) return [];
 
   let colores = new Map();
@@ -1160,7 +1161,10 @@ router.put('/expositor/:codigo', async (req, res) => {
  * La memoria es para los visitantes anónimos, que son quienes se registran. */
 function recordarParaAnonimos(memoria, claveDe, sePuede = () => true) {
   return (req, res, next) => {
-    if (req.headers.authorization) return next();
+    if (req.headers.authorization) {
+      res.set('Cache-Control', 'private, no-store');
+      return next();
+    }
     const clave = claveDe(req);
     const ya = memoria.leer(clave);
     if (ya) return res.json(ya);
@@ -1306,7 +1310,7 @@ async (req, res) => {
        `!== false` y no `=== true` a propósito: en un servidor sin la migración
        aplicada la columna no viene y `undefined` tiene que significar visible,
        que es lo que hacen todas las boletas de hoy. */
-    .filter(t => t.visible_publico !== false)
+    .filter(t => t.visible_publico !== false && puedeObtenerEntrada(t.id, req.user))
     .sort((a, b) => (a.orden || 0) - (b.orden || 0));
 
   /* Qué ES cada boleta: la entrada al evento, una actividad de dentro, o un
@@ -2140,6 +2144,9 @@ router.post('/slug/:slug/reservar', async (req, res) => {
   if (e2) return res.status(500).json({ error: e2.message });
   if (!tipo) return res.status(404).json({ error: 'Tipo de boleta no encontrado.' });
   if (!tipo.activo) return res.status(400).json({ error: 'Este tipo de boleta no está disponible.' });
+  if (!puedeRegistrarEntrada(tipo.id, req.user, email)) {
+    return res.status(403).json({ error: 'Usa una cuenta con correo verificado y autorizado para esta entrada.' });
+  }
 
   if (tipo.venta_hasta && new Date(tipo.venta_hasta) < new Date()) {
     return res.status(400).json({ error: 'La venta de este tipo de boleta ya cerró.' });
@@ -2416,6 +2423,9 @@ router.post('/slug/:slug/waitlist', async (req, res) => {
   if (e2) return res.status(500).json({ error: e2.message });
   if (!tipo)        return res.status(404).json({ error: 'Tipo de boleta no encontrado.' });
   if (!tipo.activo) return res.status(400).json({ error: 'Este tipo de boleta no está disponible.' });
+  if (!puedeRegistrarEntrada(tipo.id, req.user, email)) {
+    return res.status(403).json({ error: 'Usa una cuenta con correo verificado y autorizado para esta entrada.' });
+  }
 
   const { data: maxRow } = await supabase
     .from('event_waitlist')

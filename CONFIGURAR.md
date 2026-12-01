@@ -108,6 +108,16 @@ Passenger las lee al reiniciar la aplicación, no al guardarlas.
 | `FRONTEND_URL` | `https://<app>` | Ya debería estar |
 | `GESTEK_SOPORTE_USUARIOS` | UUID de cada cuenta interna, separados por comas | Identificador de la cuenta en la autenticación activa |
 
+### Entradas restringidas por correo
+
+En la configuración privada de la API, `GESTEK_ENTRADAS_RESTRINGIDAS` es un objeto JSON cuyas claves son UUID de tipos de entrada y cuyos valores son listas de correos. Por ejemplo:
+
+```text
+{"11111111-1111-4111-8111-111111111111":["equipo@example.org"]}
+```
+
+La entrada debe tener activada la visibilidad pública para aparecer a las cuentas autorizadas. La reserva, las pasarelas y la lista de espera comprueban el correo verificado de la sesión y que coincida con el del registro. Una lista vacía bloquea el registro público de ese tipo. El cambio se aplica al reiniciar la API.
+
 ### Acceso de soporte
 
 En Supabase, el UUID de la cuenta se encuentra en **Authentication → Users**. Al configurar `GESTEK_SOPORTE_USUARIOS` y reiniciar la API, esa cuenta puede listar y administrar los eventos actuales y futuros desde **Eventos**. Cada cambio registra al usuario de soporte en las operaciones auditadas. Para retirar el acceso, quita su UUID de la variable y reinicia la API. Las acciones reservadas al propietario, como eliminar o duplicar un evento, siguen asociadas a su cuenta.
