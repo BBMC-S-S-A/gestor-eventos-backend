@@ -62,3 +62,11 @@ test('la landing y el registro usan la invitación', () => {
   // Sin invitación, la regla de la cuenta verificada sigue igual.
   assert.match(rutas, /\} else if \(!await puedeRegistrarEntrada\(tipo\.id, req\.user, email\)\) \{/);
 });
+
+test('el registro con invitación no usa la forma de `not in` que MySQL no acepta', () => {
+  /* La capa de MySQL (`enLista`) sólo acepta listas. Con la cadena '(a,b)'
+     lanzaba y el registro daba 500 (1 de diciembre de 2026). */
+  const rutas = fs.readFileSync(require.resolve('../routes/eventos.publicos.js'), 'utf8');
+  assert.match(rutas, /\.not\('estado', 'in', \['invalido', 'cancelado', 'reembolsado'\]\)/);
+  assert.doesNotMatch(rutas, /\.not\('estado', 'in', '\(/);
+});
