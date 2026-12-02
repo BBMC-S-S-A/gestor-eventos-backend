@@ -123,3 +123,30 @@ test('las rutas públicas de casos no piden datos de personas', () => {
   }
   assert.match(bloque, /public, max-age=300/);
 });
+
+test('destacado y orden se sanean', () => {
+  const r = c.sanearCaso({ destacado: true, orden: '3.7' });
+  assert.equal(r.destacado, true);
+  assert.equal(r.orden, 3);
+  assert.equal(c.sanearCaso({ destacado: 'si', orden: -5 }).destacado, false);
+  assert.equal(c.sanearCaso({ orden: -5 }).orden, 0);
+  assert.equal(c.sanearCaso({ orden: 99999 }).orden, 999);
+  assert.equal(c.sanearCaso({ orden: 'abc' }).orden, 0);
+  assert.equal(c.sanearCaso(null).destacado, false);
+});
+
+test('elegirDestacados: sólo destacados, por orden, máximo 4', () => {
+  const caso = (id, destacado, orden) => ({ id, caso_exito: { destacado, orden } });
+  const lista = [caso('a', true, 5), caso('b', false, 0), caso('c', true, 1), caso('d', true, 1),
+    caso('e', true, 9), caso('f', true, 2), caso('g', true, 0)];
+  assert.deepEqual(c.elegirDestacados(lista).map(x => x.id), ['g', 'c', 'd', 'f']);
+  assert.deepEqual(c.elegirDestacados([caso('x', false, 0)]), []);
+  assert.deepEqual(c.elegirDestacados(null), []);
+});
+
+test('la ruta del listado soporta ?destacados=1 sin exponer el id', () => {
+  const src = leer('routes/eventos.publicos.js');
+  assert.match(src, /req\.query\.destacados === '1'/);
+  assert.match(src, /elegirDestacados/);
+  assert.match(src, /casos: casos\.map\(\(\{ id, \.\.\.resto \}\) => resto\)/);
+});

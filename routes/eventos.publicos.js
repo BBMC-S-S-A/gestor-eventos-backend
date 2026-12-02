@@ -185,17 +185,19 @@ async function metricasDelCaso(evento) {
 }
 
 /* GET /eventos/publicos/casos — tarjetas del listado */
-router.get('/casos', async (_req, res) => {
+router.get('/casos', async (req, res) => {
+  const soloDestacados = req.query.destacados === '1';
   const { data: livianos, error } = await supabase
     .from('eventos').select('id, estado, fecha_inicio, fecha_fin, page_json->caso_exito')
     .is('deleted_at', null);
   if (error) return res.status(500).json({ error: error.message });
 
   const ahora = new Date();
-  const ids = (livianos || [])
+  let elegibles = (livianos || [])
     .filter(e => e.caso_exito?.publicado === true
-      && casoExito.eventoTerminado(e, ahora))
-    .map(e => e.id);
+      && casoExito.eventoTerminado(e, ahora));
+  if (soloDestacados) elegibles = casoExito.elegirDestacados(elegibles);
+  const ids = elegibles.map(e => e.id);
   if (!ids.length) {
     res.set('Cache-Control', 'public, max-age=300');
     return res.json({ casos: [] });
@@ -213,6 +215,7 @@ router.get('/casos', async (_req, res) => {
       const { metricas } = await metricasDelCaso(evento);
       const caso = casoExito.casoDe(evento);
       casos.push({
+        id: evento.id,
         slug: evento.slug,
         titulo: caso.titulo || evento.titulo,
         cover_url: evento.cover_url || null,
@@ -223,8 +226,12 @@ router.get('/casos', async (_req, res) => {
         cifras: casoExito.cifrasDeTarjeta(metricas),
       });
     }
+    if (soloDestacados) { // en el orden elegido por soporte
+      const pos = new Map(ids.map((id, i) => [id, i]));
+      casos.sort((a, b) => pos.get(a.id) - pos.get(b.id));
+    }
     res.set('Cache-Control', 'public, max-age=300');
-    res.json({ casos });
+    res.json({ casos: casos.map(({ id, ...resto }) => resto) });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
