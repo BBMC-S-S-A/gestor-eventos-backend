@@ -24,6 +24,7 @@ const { exige, sesion, permisosDeMiembro, SELECT_PERMISOS } = require('../core/p
 const { sincronizarZonas, sincronizarPuertas, conZonas } = require('../lib/zonasTabla.js');
 const { topeValido, TOPE_MAX } = require('../lib/ajustesRueda.js');
 const { fallaPaginas } = require('../lib/bloquesLanding.js');
+const { asegurarPerfilPropio } = require('../modules/perfiles');
 
 /* El padrón es parte de configurar el formulario del evento, así que pide lo
    mismo que editarlo. Se declara para el censo de la fase 7 en vez de dejarlo
@@ -257,6 +258,11 @@ router.post('/', sesion('Crear un evento no necesita permiso sobre ninguno: el q
      `page_json`. Se reparte igual que en el PATCH para que nazca ya con las
      columnas puestas y no haya que migrarlo después. */
   const insertFinal = partirSitio(insert, {});
+
+  /* Red de seguridad de FL-05/L1: las cuentas creadas antes de que el
+     registro escribiera `profiles` no tienen esa fila, y `owner_id` tiene
+     clave ajena hacia ella. Memorizado por proceso y nunca lanza. */
+  await asegurarPerfilPropio(req.user);
 
   const { data, error } = await supabase
     .from('eventos')

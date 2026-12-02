@@ -29,6 +29,7 @@ const config = require('../../core/config');
 const tokens = require('./tokens.js');
 const repositorioReal = require('./repositorio.js');
 const correosReales = require('./correos');
+const perfilesReales = require('../perfiles');
 
 /* El coste de bcrypt. 10 es el que traen los 10 hashes que se migran (`$2a$10$`)
    y hay que mantenerlo: subirlo obligaría a rehashear, y rehashear sin conocer
@@ -49,6 +50,7 @@ const err = (mensaje, codigo, status = 400) => ({ error: mensaje, codigo, status
 function crearServicio({
   repo = repositorioReal,
   correos = correosReales,
+  perfiles = perfilesReales,
   ahora = () => new Date(),
 } = {}) {
 
@@ -134,6 +136,12 @@ function crearServicio({
       metadata: metadata || {},
       emailConfirmado: false,
     });
+
+    /* La fila de `profiles` (base `datos`) nace con la cuenta. Sin ella, el
+       primer «Crear evento» revienta contra `eventos_owner_id_fkey` (FL-05/L1).
+       Se espera para que esté antes del primer login, pero no lanza nunca: si
+       falla, la red de seguridad de `POST /eventos` la vuelve a intentar. */
+    await perfiles.crearPerfilPropio(usuario);
 
     const t = tokens.nuevoTokenCorreo();
     await repo.crearTokenUnUso({
