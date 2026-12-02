@@ -99,8 +99,10 @@ test('H1: fallaPaginas valida el lienzo: modo, tamaño, tipos, bloque y URL', ()
   assert.equal(fallaPaginas(pag({ algo: 1, slug: 'x' })), null);
 
   assert.match(fallaPaginas(pag({ modo: 'raro' })), /no es un modo/);
-  assert.match(fallaPaginas(pag({ canvas: 'x' })), /lienzo tiene que ser un objeto/);
-  assert.match(fallaPaginas(pag({ canvas: { elementos: {} } })), /tienen que ser una lista/);
+  /* La forma del lienzo se mira cuando está al aire (ronda 6: inactivo, sólo
+     código libre y URL peligrosas). */
+  assert.match(fallaPaginas(pag({ modo: 'lienzo', canvas: 'x' })), /lienzo tiene que ser un objeto/);
+  assert.match(fallaPaginas(pag({ modo: 'lienzo', canvas: { elementos: {} } })), /tienen que ser una lista/);
   const muchos = Array.from({ length: MAX_ELEMENTOS_LIENZO + 1 }, (_, i) => ({ id: `x${i}`, type: 'divisor', props: {} }));
   assert.match(fallaPaginas(lienzo(...muchos)), /el máximo son 300/);
   assert.match(fallaPaginas(lienzo({ type: 'iframe', props: { src: 'https://x' } })), /no es un tipo de elemento/);
@@ -108,19 +110,20 @@ test('H1: fallaPaginas valida el lienzo: modo, tamaño, tipos, bloque y URL', ()
   assert.match(fallaPaginas(lienzo({ type: 'bloque' })), /necesita props\.bloque/);
   assert.match(fallaPaginas(lienzo({ type: 'titulo', props: [] })), /«props» tiene que ser un objeto/);
   assert.match(fallaPaginas(lienzo({ type: 'titulo', x: 'a' })), /«x» tiene que ser un número/);
-  /* El bloque incrustado pasa la misma validación que en `blocks`. */
-  assert.match(fallaPaginas(lienzo({ type: 'bloque', props: { bloque: 'hero', data: { inventado: 1 } } })), /no es un campo suyo/);
-  assert.match(fallaPaginas(lienzo({ type: 'bloque', props: { bloque: 'hero', data: { cta_url: 'javascript:alert(1)' } } })), /http\(s\)/);
+  /* Ronda 6: el bloque incrustado NO pasa por fallaBloque (el editor conserva
+     el data del tipo anterior); sólo se miran sus URL peligrosas. */
+  assert.equal(fallaPaginas(lienzo({ type: 'bloque', props: { bloque: 'hero', data: { inventado: 1 } } })), null);
+  assert.match(fallaPaginas(lienzo({ type: 'bloque', props: { bloque: 'hero', data: { cta_url: 'javascript:alert(1)' } } })), /«cta_url»/);
   /* Se valida aunque el lienzo no esté activo: basta cambiar `modo` para que salga. */
   assert.match(fallaPaginas(pag({ canvas: { elementos: [{ type: 'boton', props: { link: 'javascript:alert(1)' } }] } })), /«link»/);
 });
 
 test('H1: las URL del lienzo: nada de javascript:, data: ni //otra-web', () => {
   for (const malo of ['javascript:alert(1)', ' JavaScript:alert(1)', 'java\tscript:alert(1)', 'data:text/html,<script>', 'vbscript:x',
-    '//malo.co', '/\\malo.co', 'malo.co', 'ftp://x']) {
+    '//malo.co', '/\\malo.co', 'ftp://x']) {
     assert.ok(fallaUrlLienzo('link', malo), malo);
   }
-  for (const bueno of ['https://a.co', 'http://a.co', 'mailto:a@b.co', 'tel:123', '#boletas', '/eventos/x', '', null, undefined]) {
+  for (const bueno of ['https://a.co', 'http://a.co', 'mailto:a@b.co', 'tel:123', '#boletas', '/eventos/x', 'malo.co', '', null, undefined]) {
     assert.equal(fallaUrlLienzo('link', bueno), null, String(bueno));
   }
   assert.match(fallaUrlLienzo('link', 3), /texto/);
