@@ -44,6 +44,7 @@ const { prellenarFicha, porEtiqueta, prellenar } = require('../lib/heredarRespue
 const { loQueYaContesto } = require('../lib/loQueYaContesto.js');
 const { limpiarOrigen } = require('../lib/origenDeRegistro.js');
 const { conSitio } = require('../lib/eventoSitio.js');
+const casoExito = require('../lib/casoExito.js');
 const { bloqueDeSeccion } = require('../lib/bloquesLanding.js');
 const {
   COLS_TARJETA, COLS_DIRECTORIO, CAMPOS_EDITABLES_EXPOSITOR, conZona,
@@ -123,6 +124,158 @@ router.get('/', async (req, res) => {
   const { data, error, count } = await query;
   if (error) return res.status(500).json({ error: error.message });
   res.json({ eventos: data, ...datosDelTramo(tramo, count) });
+});
+
+
+/* ── Casos de éxito ───────────────────────────────────────────────────────
+   Vitrina pública de eventos terminados, con cifras AGREGADAS y anónimas.
+   Las boletas se piden sin datos de la persona: sólo lo que se cuenta. */
+const COLS_CASO = `id, slug, titulo, descripcion, cover_url, gallery, fecha_inicio, fecha_fin,
+  location_nombre, location_direccion, estado, timezone, branding, paginas, page_json,
+  categoria:categorias(nombre)`;
+
+async function contar(tabla, eventoId) {
+  const { count, error } = await supabase.from(tabla)
+    .select('id', { count: 'exact', head: true }).eq('evento_id', eventoId);
+  if (error) throw new Error(error.message);
+  return count || 0;
+}
+
+/* Boletas por tramos: el tope por consulta es de mil filas. */
+async function boletasDelCaso(eventoId) {
+  const todas = [];
+  for (let desde = 0; ; desde += 1000) {
+    const { data, error } = await supabase.from('tickets')
+      .select('estado, checked_in_at, primer_ingreso_at, precio_pagado, ticket_type_id')
+      .eq('evento_id', eventoId).range(desde, desde + 999);
+    if (error) throw new Error(error.message);
+    todas.push(...(data || []));
+    if (!data || data.length < 1000) break;
+  }
+  return todas;
+}
+
+async function metricasDelCaso(evento) {
+  const caso = casoExito.casoDe(evento);
+  const [tickets, tiposR, cuenta] = await Promise.all([
+    boletasDelCaso(evento.id),
+    supabase.from('ticket_types').select('id, activo').eq('evento_id', evento.id),
+    Promise.all(['agenda_sessions', 'speakers', 'networking_expositores', 'torneos', 'networking_citas', 'event_form_fields']
+      .map(t => contar(t, evento.id))),
+  ]);
+  if (tiposR.error) throw new Error(tiposR.error.message);
+  const tipos = (tiposR.data || []).filter(t => t.activo !== false);
+  const ids = (tiposR.data || []).map(t => t.id);
+  let invitaciones = 0;
+  if (ids.length) {
+    const { count, error } = await supabase.from('acceso_tipos_boleta')
+      .select('ticket_type_id', { count: 'exact', head: true }).in('ticket_type_id', ids);
+    if (error) throw new Error(error.message);
+    invitaciones = count || 0;
+  }
+  const [actividades, speakers, expositores, torneos, rueda, campos] = cuenta;
+  const conteos = {
+    tipos_boleta: tipos.length, actividades, speakers, expositores, torneos, rueda,
+    invitaciones, campos_formulario: campos,
+  };
+  const metricas = casoExito.agregarMetricas({
+    tickets, conteos, zona: evento.timezone, mostrarIngresos: caso.mostrar_ingresos === true,
+  });
+  return { metricas, conteos };
+}
+
+/* GET /eventos/publicos/casos — tarjetas del listado */
+router.get('/casos', async (_req, res) => {
+  const { data: livianos, error } = await supabase
+    .from('eventos').select('id, estado, fecha_inicio, fecha_fin, page_json->caso_exito')
+    .is('deleted_at', null);
+  if (error) return res.status(500).json({ error: error.message });
+
+  const ahora = new Date();
+  const ids = (livianos || [])
+    .filter(e => e.caso_exito?.publicado === true
+      && casoExito.eventoTerminado(e, ahora))
+    .map(e => e.id);
+  if (!ids.length) {
+    res.set('Cache-Control', 'public, max-age=300');
+    return res.json({ casos: [] });
+  }
+
+  try {
+    const { data: eventos, error: errEv } = await supabase
+      .from('eventos').select(COLS_CASO).in('id', ids).order('fecha_inicio', { ascending: false });
+    if (errEv) throw new Error(errEv.message);
+
+    const casos = [];
+    for (const raw of eventos || []) {
+      const evento = conSitio(raw);
+      if (!casoExito.estaPublicado(evento, ahora)) continue;
+      const { metricas } = await metricasDelCaso(evento);
+      const caso = casoExito.casoDe(evento);
+      casos.push({
+        slug: evento.slug,
+        titulo: caso.titulo || evento.titulo,
+        cover_url: evento.cover_url || null,
+        fecha_inicio: evento.fecha_inicio,
+        ciudad: casoExito.ciudadDe(evento),
+        location_nombre: evento.location_nombre || null,
+        categoria: evento.categoria?.nombre || null,
+        cifras: casoExito.cifrasDeTarjeta(metricas),
+      });
+    }
+    res.set('Cache-Control', 'public, max-age=300');
+    res.json({ casos });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+/* GET /eventos/publicos/casos/:slug — el caso completo */
+router.get('/casos/:slug', async (req, res) => {
+  try {
+    const { data: raw, error } = await supabase
+      .from('eventos').select(COLS_CASO).eq('slug', req.params.slug).is('deleted_at', null).maybeSingle();
+    if (error) throw new Error(error.message);
+    const evento = raw ? conSitio(raw) : null;
+    if (!evento || !casoExito.estaPublicado(evento, new Date())) {
+      return res.status(404).json({ error: 'Caso no encontrado.' });
+    }
+
+    const { metricas, conteos } = await metricasDelCaso(evento);
+    const caso = casoExito.casoDe(evento);
+    const marca = evento.page_json?.branding || {};
+    res.set('Cache-Control', 'public, max-age=300');
+    res.json({
+      evento: {
+        slug: evento.slug,
+        titulo: evento.titulo,
+        descripcion: evento.descripcion || '',
+        cover_url: evento.cover_url || null,
+        gallery: Array.isArray(evento.gallery) ? evento.gallery : [],
+        branding: {
+          primary: marca.primary || null, bg: marca.bg || null,
+          accent: marca.accent || null, logo_url: marca.logo_url || null,
+        },
+        fecha_inicio: evento.fecha_inicio,
+        fecha_fin: evento.fecha_fin,
+        ciudad: casoExito.ciudadDe(evento),
+        lugar: evento.location_nombre || null,
+        categoria: evento.categoria?.nombre || null,
+        redes: casoExito.redesDe(evento.paginas),
+      },
+      caso: {
+        titulo: caso.titulo || evento.titulo,
+        resumen: caso.resumen || '',
+        testimonio: caso.testimonio || '',
+        testimonio_autor: caso.testimonio_autor || '',
+        destacar: Array.isArray(caso.destacar) ? caso.destacar : [],
+      },
+      metricas,
+      funciones_usadas: casoExito.funcionesUsadas({ metricas, conteos, page_json: evento.page_json }),
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
 });
 
 
