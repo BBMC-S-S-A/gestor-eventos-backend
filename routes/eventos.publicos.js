@@ -54,9 +54,26 @@ const { hashDocumento, emparejar } = require('../lib/padronPrevio.js');
 const { conZonas } = require('../lib/zonasTabla.js');
 const miRegistro = require('../lib/miRegistroAnterior.js');
 const { generarCodigo } = require('../lib/codigos.js');
+/* Fugas de las rutas públicas (D-01, D-02, D-04, D-08): limitadores que
+   cuentan lo que se tantea, la lista blanca de `page_json` y las respuestas
+   del formulario tapadas en la boleta. */
+const { enumLimiter, ticketLimiter } = require('../config/security.js');
+const { pageJsonPublico } = require('../lib/pageJsonPublico.js');
+const { respuestasPublicas } = require('../lib/respuestasPublicas.js');
+const { sesionEsDelCorreo, tocaReenviar, respuestaYaEstaba } = require('../lib/yaEstabaRegistrado.js');
 
 function clientIp(req) {
   return (req.headers['x-forwarded-for']?.split(',')[0] || req.socket?.remoteAddress || '').trim();
+}
+
+/* Un fallo de la base no se le cuenta al público (D-12): con la capa de MySQL
+   (`core/db/postgrest.js`) el mensaje puede traer SQL, tablas y columnas. Se
+   anota entero en el log con una referencia corta, y la respuesta lleva sólo
+   esa referencia, que es lo que hace falta para encontrarlo después. */
+function errorInterno(res, err, donde = 'publicos') {
+  const ref = crypto.randomBytes(4).toString('hex');
+  console.error(`[${donde}] ref=${ref}:`, err?.message || err);
+  return res.status(500).json({ error: 'Algo falló de nuestro lado. Intenta de nuevo en un momento.', ref });
 }
 
 function visitorHash(req) {
@@ -122,7 +139,7 @@ router.get('/', async (req, res) => {
   }
 
   const { data, error, count } = await query;
-  if (error) return res.status(500).json({ error: error.message });
+  if (error) return errorInterno(res, error);
   res.json({ eventos: data, ...datosDelTramo(tramo, count) });
 });
 
@@ -190,7 +207,7 @@ router.get('/casos', async (req, res) => {
   const { data: livianos, error } = await supabase
     .from('eventos').select('id, estado, fecha_inicio, fecha_fin, page_json->caso_exito')
     .is('deleted_at', null);
-  if (error) return res.status(500).json({ error: error.message });
+  if (error) return errorInterno(res, error);
 
   const ahora = new Date();
   let elegibles = (livianos || [])
@@ -233,7 +250,7 @@ router.get('/casos', async (req, res) => {
     res.set('Cache-Control', 'public, max-age=300');
     res.json({ casos: casos.map(({ id, ...resto }) => resto) });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    errorInterno(res, e);
   }
 });
 
@@ -281,7 +298,7 @@ router.get('/casos/:slug', async (req, res) => {
       funciones_usadas: casoExito.funcionesUsadas({ metricas, conteos, page_json: evento.page_json }),
     });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    errorInterno(res, e);
   }
 });
 
@@ -361,7 +378,10 @@ router.get('/verificar/:codigo', authLimiter, async (req, res) => {
   }));
 });
 
-router.get('/ticket/:codigo', async (req, res) => {
+/* `ticketLimiter` (D-08): cuenta los códigos que no existen —lo que se
+   tantea—, no las boletas que se abren; en la puerta de un evento cientos de
+   asistentes salen por la misma IP. */
+router.get('/ticket/:codigo', ticketLimiter, async (req, res) => {
   const codigo = req.params.codigo.toUpperCase().trim();
   if (!codigo || codigo.length < 4) return res.status(400).json({ error: 'Código inválido.' });
 
@@ -412,7 +432,7 @@ router.get('/ticket/:codigo', async (req, res) => {
     if (!error) break;
   }
 
-  if (error) return res.status(500).json({ error: error.message });
+  if (error) return errorInterno(res, error);
   if (!data) return res.status(404).json({ error: 'Boleta no encontrada.' });
 
   /* Vigencia por duración (0136): «válida 2 días», y si ya entró, hasta
@@ -564,6 +584,13 @@ router.get('/ticket/:codigo', async (req, res) => {
      tenga el código. Se usa dentro y se descarta antes de responder. */
   delete data.user_id;
 
+  /* Lo que sale con el código es la boleta, no la ficha entera (D-08): el
+     documento va tapado y los archivos privados sólo dicen que existen. Y de
+     la configuración del evento, sólo lo que pinta una página pública (D-02):
+     contratos, padrón, correos y puertas con su staff se quedan dentro. */
+  data.respuestas = respuestasPublicas(data.respuestas, data.evento?.campos_formulario);
+  if (data.evento) data.evento.page_json = pageJsonPublico(data.evento.page_json);
+
   res.json({ ticket: data });
 });
 
@@ -575,10 +602,13 @@ router.get('/ticket/:codigo', async (req, res) => {
 
    Responde con datos personales a partir de un número de cédula. Sin cuidado
    es un extractor: se prueban documentos en serie y se cosecha. Lo que lo
-   evita, y las cuatro cosas hacen falta juntas:
+   evita, y las cinco cosas hacen falta juntas:
 
-     · `authLimiter`, el mismo que protege la consulta de invitaciones — que
-       tuvo exactamente este problema y por eso lo lleva.
+     · `enumLimiter` (10 cada 15 min por IP y evento). NO `authLimiter`: ése
+       sólo cuenta las respuestas 4xx/5xx, y aquí «no está» es un 200, así que
+       probar cédulas no gastaba cupo (D-01).
+     · Turnstile: el formulario público no llama a esta ruta, así que pedir el
+       captcha no le cuesta nada a nadie y le cierra la puerta a un script.
      · Va POR POST y no por GET: una cédula en la query string queda escrita en
        los logs de acceso del servidor y en el historial del navegador.
      · Se busca por HASH con la sal del evento, así que el padrón sólo responde
@@ -589,9 +619,12 @@ router.get('/ticket/:codigo', async (req, res) => {
    Cuando no hay coincidencia contesta lo mismo que si el padrón estuviera
    vacío: `encontrado: false` y la lista de preguntas. No se distingue «no está»
    de «no hay padrón», que es lo que haría útil probar cédulas. */
-router.post('/slug/:slug/prellenar', authLimiter, async (req, res) => {
+router.post('/slug/:slug/prellenar', enumLimiter, async (req, res) => {
   const doc = req.body?.documento;
   if (!doc) return res.status(400).json({ error: 'Falta el documento.' });
+
+  const cap = await verifyTurnstile(req.body?.captcha_token, clientIp(req));
+  if (!cap.ok) return res.status(400).json({ error: 'Verificación anti-bot fallida. Recarga e intenta de nuevo.' });
 
   /* `page_json->padron` y no `page_json` entero: esto se llama cada vez que
      alguien escribe su documento en el formulario, y la landing completa de un
@@ -669,14 +702,15 @@ router.post('/slug/:slug/prellenar', authLimiter, async (req, res) => {
  *     prellena aquí, aunque exista.
  *   · Sólo las respuestas a las preguntas que ESTE formulario hace, cruzadas
  *     por etiqueta. Lo que se supiera de más no sale nunca.
- *   · `authLimiter`, porque contesta sobre la existencia de un código y probar
- *     códigos es barato.
+ *   · `enumLimiter`, porque contesta sobre la existencia de un código y probar
+ *     códigos es barato. No `authLimiter`: «no encontrado» es un 200 y ése no
+ *     lo contaba (D-01).
  *   · Por POST: un código en la query string queda escrito en los logs del
  *     servidor y en el historial del navegador.
  *   · Y no distingue «no existe» de «es de otro organizador»: distinguirlas es
  *     justo lo que haría útil ir probando.
  */
-router.post('/slug/:slug/prellenar-boleta', authLimiter, async (req, res) => {
+router.post('/slug/:slug/prellenar-boleta', enumLimiter, async (req, res) => {
   const codigo = String(req.body?.codigo || '').trim().toUpperCase().replace(/\s+/g, '');
 
   const { data: ev } = await supabase
@@ -781,7 +815,7 @@ async function responderTarjeta(res, filtrar, { soloEvento = null } = {}) {
     if (/contacto_oculto/.test(error.message || '')) {
       return res.status(503).json({ error: 'Las tarjetas de contacto todavía no están disponibles en este evento.' });
     }
-    return res.status(500).json({ error: error.message });
+    return errorInterno(res, error);
   }
   if (!ticket) return res.status(404).json({ error: 'No encontramos esa escarapela.' });
   if (['invalido', 'reembolsado', 'cancelado'].includes(ticket.estado)) {
@@ -869,7 +903,7 @@ router.put('/contacto/:codigo', authLimiter, async (req, res) => {
 
   const { data: ticket, error: e1 } = await supabase
     .from('tickets').select('id, estado').eq('codigo', codigo).maybeSingle();
-  if (e1) return res.status(500).json({ error: e1.message });
+  if (e1) return errorInterno(res, e1);
   if (!ticket) return res.status(404).json({ error: 'Boleta no encontrada.' });
   if (['invalido', 'reembolsado', 'cancelado'].includes(ticket.estado)) {
     return res.status(400).json({ error: 'Esa boleta ya no es válida.' });
@@ -881,7 +915,7 @@ router.put('/contacto/:codigo', authLimiter, async (req, res) => {
     if (/contacto_oculto/.test(e2.message || '')) {
       return res.status(503).json({ error: 'Falta aplicar la migración 0134: todavía no se puede guardar esta preferencia.' });
     }
-    return res.status(500).json({ error: e2.message });
+    return errorInterno(res, e2);
   }
   res.json({ ok: true, oculto: req.body.oculto });
 });
@@ -895,7 +929,7 @@ router.post('/ticket/:codigo/formulario', async (req, res) => {
     .select('id, evento_id, respuestas, ticket_type_id')
     .eq('codigo', codigo)
     .maybeSingle();
-  if (e1) return res.status(500).json({ error: e1.message });
+  if (e1) return errorInterno(res, e1);
   if (!ticket) return res.status(404).json({ error: 'Boleta no encontrada.' });
   if (ticket.respuestas) return res.status(400).json({ error: 'Esta boleta ya tiene el formulario completado.' });
 
@@ -917,7 +951,7 @@ router.post('/ticket/:codigo/formulario', async (req, res) => {
     .from('tickets')
     .update({ respuestas: Object.keys(limpias).length ? limpias : {} })
     .eq('id', ticket.id);
-  if (e2) return res.status(500).json({ error: e2.message });
+  if (e2) return errorInterno(res, e2);
 
   res.json({ ok: true });
 });
@@ -1007,7 +1041,7 @@ router.get('/slug/:slug/mapa', async (req, res) => {
   const { data: espacios, error } = await supabase
     .from('espacios').select(espaciosLib.COLUMNAS)
     .eq('evento_id', evento.id).order('orden', { ascending: true });
-  if (error) return res.status(500).json({ error: error.message });
+  if (error) return errorInterno(res, error);
 
   /* Sin espacios no hay plano, y eso NO es un error: la inmensa mayoría de los
      eventos se venden por aforo. Se contesta vacío y el frontend enseña el
@@ -1019,14 +1053,14 @@ router.get('/slug/:slug/mapa', async (req, res) => {
   const { data: reservas, error: eRes } = await supabase
     .from('espacio_reservas').select('espacio_id, estado, expira_at')
     .eq('evento_id', evento.id).in('estado', ['retenido', 'vendido']);
-  if (eRes) return res.status(500).json({ error: eRes.message });
+  if (eRes) return errorInterno(res, eRes);
 
   const unidades = espaciosLib.mapaPublico({ espacios, reservas });
 
   const { data: loc, error: eLoc } = await supabase
     .from('ticket_type_espacios').select('ticket_type_id, espacio_id')
     .in('espacio_id', unidades.map(u => u.id));
-  if (eLoc) return res.status(500).json({ error: eLoc.message });
+  if (eLoc) return errorInterno(res, eLoc);
   const precioDe = new Map(loc.map(l => [l.espacio_id, l.ticket_type_id]));
 
   const resumen = espaciosLib.resumenPorPadre(unidades);
@@ -1110,7 +1144,7 @@ router.post('/slug/:slug/retener', async (req, res) => {
   if (error) {
     const t = espaciosLib.traducirError(error);
     if (t) return res.status(t.estado).json({ error: t.mensaje });
-    return res.status(500).json({ error: error.message });
+    return errorInterno(res, error);
   }
 
   const r = Array.isArray(data) ? data[0] : data;
@@ -1232,7 +1266,7 @@ router.get('/expositor/:codigo/citas', async (req, res) => {
     .from('networking_horarios').select(cols).eq('expositor_id', ficha.id);
   let { data: horarios, error: eH } = await pedir('id, inicio, fin, bloqueado, bloqueo_motivo');
   if (eH) ({ data: horarios, error: eH } = await pedir('id, inicio, fin'));
-  if (eH) return res.status(500).json({ error: eH.message });
+  if (eH) return errorInterno(res, eH);
 
   const ids = (horarios || []).map(h => h.id);
   let citas = [];
@@ -1243,7 +1277,7 @@ router.get('/expositor/:codigo/citas', async (req, res) => {
       .eq('evento_id', ticket.evento_id)
       .in('horario_id', ids)
       .in('estado', ESTADOS_EN_AGENDA);
-    if (eC) return res.status(500).json({ error: eC.message });
+    if (eC) return errorInterno(res, eC);
     citas = data || [];
   }
 
@@ -1274,7 +1308,7 @@ router.get('/expositor/:codigo/citas', async (req, res) => {
       .eq('evento_id', ticket.evento_id)
       .ilike('guest_email', ticket.guest_email)
       .in('estado', ESTADOS_EN_AGENDA);
-    if (eR) return res.status(500).json({ error: eR.message });
+    if (eR) return errorInterno(res, eR);
     reservadas = (rs || [])
       .map(c => ({ id: c.id, estado: c.estado, inicio: c.horario?.inicio, fin: c.horario?.fin, mesa: c.horario?.mesa?.nombre, stand: c.horario?.mesa?.stand }))
       .sort((a, b) => String(a.inicio).localeCompare(String(b.inicio)));
@@ -1315,7 +1349,7 @@ router.put('/expositor/:codigo', async (req, res) => {
 
   const { data, error: eUpd } = await supabase
     .from('networking_expositores').update(updates).eq('id', ficha.id).select('*').single();
-  if (eUpd) return res.status(500).json({ error: eUpd.message });
+  if (eUpd) return errorInterno(res, eUpd);
   res.json({ ficha: data });
 });
 
@@ -1410,7 +1444,7 @@ router.post('/slug/:slug/rueda/inscribir', authLimiter, async (req, res) => {
         .from('networking_expositores').select('id, nombre, rol').eq('ticket_id', ticket.id).maybeSingle();
       return res.json({ ya: true, ficha: otra, codigo: cod });
     }
-    return res.status(500).json({ error: error.message });
+    return errorInterno(res, error);
   }
   res.status(201).json({ ya: false, ficha: data, codigo: cod });
 });
@@ -1442,7 +1476,7 @@ router.get('/slug/:slug', async (req, res) => {
     .is('deleted_at', null)
     .maybeSingle();
 
-  if (error) return res.status(500).json({ error: error.message });
+  if (error) return errorInterno(res, error);
   /* El dueño y soporte pueden abrir la vista previa autenticada de un borrador. */
   const puedePrevisualizar = Boolean(req.user?.id)
     && (req.user.id === evento?.owner_id || esSoporteDeEventos(req.user.id));
@@ -1765,6 +1799,11 @@ router.get('/slug/:slug', async (req, res) => {
      su borrador (arriba) — no es dato del público, no viaja en la respuesta. */
   delete evento.owner_id;
 
+  /* De `page_json`, sólo lo que pinta la página pública (D-02,
+     lib/pageJsonPublico.js). Las zonas y la marca se añaden abajo desde sus
+     tablas y columnas, que ya son públicas. */
+  evento.page_json = pageJsonPublico(evento.page_json);
+
   /* ── `?seccion=` — la respuesta recortada para un embed ───────────────────
      Quien incrusta UNA sección en su web recibía la landing ENTERA y se
      quedaba con su bloque en el navegador. Todo lo demás —el resto de bloques
@@ -2040,7 +2079,7 @@ router.get('/slug/:slug/ranking', async (req, res) => {
   const { data, error } = await supabase.from('ticket_interacciones')
     .select('expositor_id, puntos')
     .eq('evento_id', evento.id).not('expositor_id', 'is', null);
-  if (error) return res.status(500).json({ error: error.message });
+  if (error) return errorInterno(res, error);
 
   const agg = {};
   for (const r of data || []) {
@@ -2342,9 +2381,10 @@ router.get('/slug/:slug/invitaciones', authLimiter, async (req, res) => {
 
 /* POST /eventos/publicos/invitacion-pendiente { email }
    Por POST y no por GET: el correo iba en la query string y quedaba escrito en
-   los logs de acceso del servidor. Lleva authLimiter porque contesta sobre
-   datos de otra persona (si un correo está invitado) y se puede enumerar. */
-router.post('/invitacion-pendiente', authLimiter, async (req, res) => {
+   los logs de acceso del servidor. Lleva `enumLimiter` porque contesta sobre
+   datos de otra persona (si un correo está invitado) y se puede enumerar; no
+   `authLimiter`, que no cuenta el `{invitado:false}` de un 200 (D-01). */
+router.post('/invitacion-pendiente', enumLimiter, async (req, res) => {
   const email = (req.body?.email || '').toLowerCase().trim();
   if (!email || !email.includes('@')) return res.status(400).json({ error: 'Email inválido.' });
 
@@ -2360,7 +2400,7 @@ router.post('/invitacion-pendiente', authLimiter, async (req, res) => {
     .limit(1)
     .maybeSingle();
 
-  if (error) return res.status(500).json({ error: error.message });
+  if (error) return errorInterno(res, error);
   if (!data) return res.json({ invitado: false });
 
   res.json({
@@ -2389,7 +2429,7 @@ router.post('/slug/:slug/reservar', async (req, res) => {
     .from('eventos')
     .select('id, owner_id, titulo, cover_url, fecha_inicio, location_nombre, estado, deleted_at, aforo_total, aforo_vendido, pago_llave, pago_qr_url, pago_instrucciones, page_json')
     .eq('slug', slug).maybeSingle();
-  if (e1) return res.status(500).json({ error: e1.message });
+  if (e1) return errorInterno(res, e1);
   if (!evento || evento.deleted_at || evento.estado !== 'publicado')
     return res.status(404).json({ error: 'Evento no disponible.' });
 
@@ -2422,7 +2462,7 @@ router.post('/slug/:slug/reservar', async (req, res) => {
     .eq('id', ticket_type_id)
     .eq('evento_id', evento.id)
     .maybeSingle();
-  if (e2) return res.status(500).json({ error: e2.message });
+  if (e2) return errorInterno(res, e2);
   if (!tipo) return res.status(404).json({ error: 'Tipo de boleta no encontrado.' });
   if (!tipo.activo) return res.status(400).json({ error: 'Este tipo de boleta no está disponible.' });
 
@@ -2522,14 +2562,27 @@ router.post('/slug/:slug/reservar', async (req, res) => {
       eventoId: evento.id, tipoId: tipo.id, email, nombre,
     });
     if (yaTenia) {
-      /* 200 y no 409: para quien se registra esto no es un error, es la
-         respuesta a lo que pedía. Pedía su boleta, y aquí está. */
-      return res.json({
-        ticket: { id: yaTenia.id, codigo: yaTenia.codigo, estado: yaTenia.estado },
-        requierePago: false,
-        ya_estaba: true,
-        mensaje: `Ya estabas registrado en «${tipo.nombre}». Ésta es tu boleta, la misma de antes.`,
-      });
+      /* 200 y no 409: para quien se registra esto no es un error. Pero el
+         código NO se devuelve a cualquiera que escriba el nombre y el correo
+         de esa persona (D-04, lib/yaEstabaRegistrado.js): se le reenvía la
+         boleta a su correo, y el código sólo vuelve aquí si la sesión abierta
+         es de ese correo y está confirmado. */
+      const sesionEsSuya = await sesionEsDelCorreo(req.user, yaTenia.guest_email);
+      if (!sesionEsSuya && tocaReenviar(yaTenia.id)) {
+        enviarEmailEvento({
+          evento,
+          tipo: 'ticket',
+          to: yaTenia.guest_email,
+          ctx: {
+            nombre     : yaTenia.guest_nombre,
+            tipo_boleta: tipo.nombre,
+            codigo     : yaTenia.codigo,
+            qr_token   : yaTenia.qr_token,
+            enlace     : await enlaceBoleta(evento, yaTenia.codigo),
+          },
+        }).catch(e => console.error('[reservar] no se pudo reenviar la boleta:', e?.message));
+      }
+      return res.json(respuestaYaEstaba({ yaTenia, tipoNombre: tipo.nombre, sesionEsSuya }));
     }
   }
 
@@ -2601,7 +2654,7 @@ router.post('/slug/:slug/reservar', async (req, res) => {
     /* La oferta ya se tomo y la boleta no salio: se devuelve, o esa
        persona se queda sin sitio Y sin boleta. */
     if (ofertaMia) await devolverOferta(ofertaMia.id);
-    return res.status(500).json({ error: e3.message });
+    return errorInterno(res, e3);
   }
 
   /* La retención pasa a venta. Después de emitir porque hace falta el id de la
@@ -2718,7 +2771,7 @@ router.post('/slug/:slug/waitlist', async (req, res) => {
     .from('eventos')
     .select('id, estado, deleted_at')
     .eq('slug', slug).maybeSingle();
-  if (e1) return res.status(500).json({ error: e1.message });
+  if (e1) return errorInterno(res, e1);
   if (!evento || evento.deleted_at || evento.estado !== 'publicado')
     return res.status(404).json({ error: 'Evento no disponible.' });
 
@@ -2728,7 +2781,7 @@ router.post('/slug/:slug/waitlist', async (req, res) => {
     .eq('id', ticket_type_id)
     .eq('evento_id', evento.id)
     .maybeSingle();
-  if (e2) return res.status(500).json({ error: e2.message });
+  if (e2) return errorInterno(res, e2);
   if (!tipo)        return res.status(404).json({ error: 'Tipo de boleta no encontrado.' });
   if (!tipo.activo) return res.status(400).json({ error: 'Este tipo de boleta no está disponible.' });
   if (!await puedeRegistrarEntrada(tipo.id, req.user, email)) {
@@ -2762,7 +2815,7 @@ router.post('/slug/:slug/waitlist', async (req, res) => {
     if (e3.code === '23505') {
       return res.status(409).json({ error: 'Ya estás en la lista de espera para este tipo de boleta.' });
     }
-    return res.status(500).json({ error: e3.message });
+    return errorInterno(res, e3);
   }
 
   res.status(201).json({ entry });
