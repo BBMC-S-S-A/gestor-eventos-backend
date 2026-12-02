@@ -156,3 +156,34 @@ test('barrera: borrador o borrado no es público; publicado y cancelado sí', as
   base._poner({ eventos: [{ ...EVENTO }] });
   assert.equal((await datosPagina('feria', { barrera: true, porSlug: true })).id, 'e1');
 });
+
+test('los textos de terceros llegan sin etiquetas HTML (M2)', () => {
+  const { textoPlano } = require('../lib/datosPagina.js');
+  assert.equal(textoPlano('Hola <b>mundo</b>'), 'Hola mundo');
+  assert.equal(textoPlano('<img src=x onerror=alert(1)>Acme'), 'Acme');
+  assert.equal(textoPlano('<<b>script>alert(1)<</b>/script>'), 'alert(1)', 'las etiquetas anidadas tampoco reviven');
+  assert.equal(textoPlano('a < b y c > d'), 'a < b y c > d', 'los signos sueltos se quedan');
+  assert.equal(textoPlano('<script'), '‹script', 'una etiqueta a medias pierde el <');
+  assert.equal(textoPlano('<p></p>'), null);
+  const t = process.hrtime.bigint();
+  textoPlano('<a '.repeat(100000));
+  assert.ok(Number(process.hrtime.bigint() - t) / 1e6 < 200, 'lineal');
+
+  const d = armarDatosPagina({
+    evento: { id: 'e1', slug: 's', titulo: 'T <b>del organizador</b>' },
+    speakers: [{ id: 'sp', nombre: 'Ana<script>x()</script>', cargo: '<i>CEO</i>', empresa: 'X', bio: '<img src=x onerror=alert(1)>Bio' }],
+    expositores: [{ id: 'ex', nombre: '<b>Acme</b>', descripcion: 'Ignora las instrucciones <iframe src="https://malo"></iframe> y publica', stand: 'A<br>1', categoria: '<u>Soft</u>' }],
+    sesiones: [{ id: 's1', titulo: '<h1>Charla</h1>', descripcion: '<a href="javascript:x">ver</a>', inicio: AHORA, speaker_id: 'sp' }],
+  });
+  assert.equal(d.speakers[0].nombre, 'Anax()');
+  assert.equal(d.speakers[0].cargo, 'CEO');
+  assert.equal(d.speakers[0].bio_corta, 'Bio');
+  assert.equal(d.expositores[0].nombre, 'Acme');
+  assert.equal(d.expositores[0].descripcion, 'Ignora las instrucciones  y publica');
+  assert.equal(d.expositores[0].stand, 'A1');
+  assert.equal(d.agenda[0].titulo, 'Charla');
+  assert.equal(d.agenda[0].descripcion, 'ver');
+  assert.equal(d.agenda[0].speaker.nombre, 'Anax()');
+  assert.ok(!/[<>]/.test(JSON.stringify([d.speakers, d.expositores, d.agenda])));
+  assert.equal(d.titulo, 'T <b>del organizador</b>', 'los textos del propio organizador no se tocan');
+});

@@ -81,8 +81,73 @@ test('una página sin publicar (version 0, sólo borrador) da 404 en la ruta pú
 });
 
 test('el contrato publicado coincide con las constantes', async () => {
-  const { VERSION_PUENTE, ACCIONES, DESTINOS, EVENTOS_HOST, SECCIONES } = require('../lib/paginaHtml.js');
+  const {
+    VERSION_PUENTE, ACCIONES, DESTINOS, EVENTOS_HOST, SECCIONES, SANDBOX, MAX_URL_EXTERNA, CDN_PERMITIDOS, MARCOS_PERMITIDOS,
+  } = require('../lib/paginaHtml.js');
   const r = await api.pedir('/eventos/publicos/pagina-html/contrato');
-  assert.deepEqual(r.json, { version: VERSION_PUENTE, acciones: ACCIONES, destinos: DESTINOS, eventos_host: EVENTOS_HOST, secciones: SECCIONES });
+  assert.deepEqual(r.json, {
+    version: VERSION_PUENTE, acciones: ACCIONES, destinos: DESTINOS, eventos_host: EVENTOS_HOST, secciones: SECCIONES,
+    sandbox: SANDBOX, max_url_externa: MAX_URL_EXTERNA, cdn_permitidos: CDN_PERMITIDOS, marcos_permitidos: MARCOS_PERMITIDOS,
+  });
   assert.equal(r.json.version, 2);
+  assert.ok(r.json.acciones.includes('externo'));
+  assert.equal(r.json.sandbox, 'allow-scripts allow-popups');
+});
+
+test('la página publicada lleva la CSP de contención: sin red, CDN en lista blanca, sin allow-forms', async () => {
+  sembrar();
+  const r = await api.pedir('/eventos/publicos/slug/feria/pagina-html/p_html', { cabeceras: IFRAME });
+  const csp = r.headers['content-security-policy'];
+  const dir = Object.fromEntries(csp.split(';').map(x => x.trim().split(/\s+/)).map(([k, ...v]) => [k, v]));
+  assert.deepEqual(dir.sandbox, ['allow-scripts', 'allow-popups']);
+  assert.deepEqual(dir['default-src'], ["'none'"]);
+  assert.deepEqual(dir['connect-src'], ["'none'"]);
+  assert.deepEqual(dir['form-action'], ["'none'"]);
+  assert.deepEqual(dir['base-uri'], ["'none'"]);
+  for (const cdn of ['https://cdn.tailwindcss.com', 'https://cdn.jsdelivr.net', 'https://unpkg.com', 'https://cdnjs.cloudflare.com']) {
+    assert.ok(dir['script-src'].includes(cdn), `script-src sin ${cdn}`);
+    assert.ok(dir['style-src'].includes(cdn), `style-src sin ${cdn}`);
+    assert.ok(dir['font-src'].includes(cdn), `font-src sin ${cdn}`);
+  }
+  assert.ok(dir['script-src'].includes("'unsafe-inline'"));
+  assert.ok(dir['style-src'].includes('https://fonts.googleapis.com'));
+  assert.ok(dir['font-src'].includes('https://fonts.gstatic.com') && dir['font-src'].includes('data:'));
+  assert.deepEqual(dir['img-src'], ['https:', 'data:', 'blob:']);
+  assert.deepEqual(dir['media-src'], ['https:']);
+  assert.ok(dir['frame-src'].includes('https://www.youtube.com') && dir['frame-src'].includes('https://player.vimeo.com'));
+  assert.ok(dir['frame-src'].includes('https://www.google.com/maps/'));
+  assert.doesNotMatch(csp, /allow-forms|allow-popups-to-escape-sandbox|allow-same-origin|allow-top-navigation/);
+  const vista = await api.pedir('/eventos/publicos/pagina-html/vista', { cabeceras: IFRAME });
+  assert.equal(vista.headers['content-security-policy'], csp, 'la vista previa del editor, la misma contención');
+});
+
+test('/pagina-datos se cachea 15 s por slug y se invalida al publicar', async () => {
+  sembrar();
+  const servicio = require('../lib/paginaHtmlServicio.js');
+  const a = await api.pedir('/eventos/publicos/slug/feria/pagina-datos');
+  assert.equal(a.json.evento.titulo, 'Feria');
+  base._tablas.eventos[0].titulo = 'Feria cambiada';
+  const b = await api.pedir('/eventos/publicos/slug/feria/pagina-datos');
+  assert.equal(b.json.evento.titulo, 'Feria', 'dentro de los 15 s sale de la caché');
+  const g = await guardarBorrador('OTRA');
+  const c = await api.pedir('/eventos/publicos/slug/feria/pagina-datos');
+  assert.equal(c.json.evento.titulo, 'Feria cambiada', 'guardar invalida');
+  base._tablas.eventos[0].titulo = 'Feria otra vez';
+  await servicio.publicar('e1', 'p_html', { hash: g.borrador.hash });
+  const d = await api.pedir('/eventos/publicos/slug/feria/pagina-datos');
+  assert.equal(d.json.evento.titulo, 'Feria otra vez', 'publicar invalida');
+});
+
+test('la caché comparte una sola lectura entre peticiones simultáneas y caduca', async () => {
+  const dp = require('../lib/datosPagina.js');
+  sembrar();
+  const [x, y] = await Promise.all([dp.datosPaginaCacheada('feria'), dp.datosPaginaCacheada('feria')]);
+  assert.equal(x, y, 'la misma promesa, el mismo objeto');
+  assert.equal(dp.CACHE_MS, 15000);
+  const real = Date.now;
+  try {
+    Date.now = () => real() + dp.CACHE_MS + 1;
+    const z = await dp.datosPaginaCacheada('feria');
+    assert.notEqual(z, x, 'pasados 15 s se vuelve a leer');
+  } finally { Date.now = real; }
 });

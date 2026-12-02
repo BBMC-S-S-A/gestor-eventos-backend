@@ -22,6 +22,11 @@ const html = (t) => `<!doctype html><html><head><meta name="viewport" content="w
 /* Un evento con su página html: publicado v2, historial v1 y un borrador. */
 function sembrar({ estado = 'publicado' } = {}) {
   base._vaciar();
+  /* Lo que vive en memoria entre pruebas: la caché de `GESTEK.evento` y los
+     cupos por cuenta del MCP. */
+  require('../lib/datosPagina.js').invalidarDatosPagina();
+  const mcp = require.resolve('../routes/mcp.js');
+  if (require.cache[mcp]) require.cache[mcp].exports._test.reiniciarCupos?.();
   const paginas = [{ id: 'p_html', nombre: 'Mi página', modo: 'html', version: 2 }];
   const evento = {
     id: 'e1', slug: 'feria', titulo: 'Feria', estado, deleted_at: null, owner_id: 'u1',

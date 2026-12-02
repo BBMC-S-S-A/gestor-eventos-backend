@@ -5,9 +5,9 @@ const crypto = require('crypto');
 const supabase = require('../lib/supabase.js');
 const {
   cabecerasPagina, inyectarPuente, documentoVistaPrevia, sinHtml,
-  VERSION_PUENTE, ACCIONES, DESTINOS, EVENTOS_HOST, SECCIONES,
+  VERSION_PUENTE, ACCIONES, DESTINOS, EVENTOS_HOST, SECCIONES, SANDBOX, CDN_PERMITIDOS, MARCOS_PERMITIDOS, MAX_URL_EXTERNA,
 } = require('../lib/paginaHtml.js');
-const { datosPagina, eventoEsPublico } = require('../lib/datosPagina.js');
+const { datosPagina, datosPaginaCacheada, eventoEsPublico } = require('../lib/datosPagina.js');
 const paginaHtmlServicio = require('../lib/paginaHtmlServicio.js');
 const { baseFrontend } = require('../lib/frontend.js');
 /* Los mismos orígenes que CORS (incluye los de desarrollo): son los únicos
@@ -1849,7 +1849,7 @@ router.get('/slug/:slug/pagina-html/:pagina', paginaPublicaLimiter, async (req, 
   try {
     const pub = await paginaHtmlServicio.publicadoPorSlug(req.params.slug, req.params.pagina);
     if (!pub) return res.status(404).type('text/plain').send('Esta página no existe o no está publicada.');
-    const evento = await datosPagina(pub.evento.id, { barrera: true });
+    const evento = await datosPaginaCacheada(pub.evento.slug);
     if (!evento) return res.status(404).type('text/plain').send('Esta página no existe o no está publicada.');
     cabecerasPagina(res, ALLOWED_ORIGINS);
     res.setHeader('Cache-Control', 'public, max-age=60');
@@ -1864,7 +1864,7 @@ router.get('/slug/:slug/pagina-datos', paginaPublicaLimiter, async (req, res) =>
     const secciones = req.query.secciones
       ? String(req.query.secciones).split(',').map(x => x.trim()).filter(x => SECCIONES.includes(x))
       : undefined;
-    const evento = await datosPagina(req.params.slug, { barrera: true, porSlug: true, secciones });
+    const evento = await datosPaginaCacheada(req.params.slug, { secciones });
     if (!evento) return res.status(404).json({ error: 'Este evento no existe o no está publicado.' });
     res.set('Cache-Control', 'public, max-age=30');
     res.json({ evento });
@@ -1875,7 +1875,12 @@ router.get('/slug/:slug/pagina-datos', paginaPublicaLimiter, async (req, res) =>
    prueba de instantánea compara las dos copias. */
 router.get('/pagina-html/contrato', (_req, res) => {
   res.set('Cache-Control', 'public, max-age=300');
-  res.json({ version: VERSION_PUENTE, acciones: ACCIONES, destinos: DESTINOS, eventos_host: EVENTOS_HOST, secciones: SECCIONES });
+  res.json({
+    version: VERSION_PUENTE, acciones: ACCIONES, destinos: DESTINOS, eventos_host: EVENTOS_HOST, secciones: SECCIONES,
+    /* El host usa el mismo `sandbox` en su iframe y valida `externo` con el
+       mismo tope; las listas de la CSP van para enseñarlas en el editor. */
+    sandbox: SANDBOX, max_url_externa: MAX_URL_EXTERNA, cdn_permitidos: CDN_PERMITIDOS, marcos_permitidos: MARCOS_PERMITIDOS,
+  });
 });
 
 /* El BORRADOR, sólo con el enlace firmado (lib/vistaPreviaPagina.js): 30 min,
