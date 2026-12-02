@@ -105,7 +105,7 @@ const TABLAS = [
   'evento_email_plantillas', 'evento_legal', 'evento_motivos', 'evento_smtp', 'eventos',
   'networking_citas', 'networking_expositores', 'networking_horarios',
   'notificaciones', 'oauth_clients', 'oauth_codes', 'oauth_tokens', 'organizador_conexiones',
-  'padron_previo', 'payment_transactions', 'perfil_talento', 'points_log', 'postulaciones',
+  'padron_previo', 'paginas_html', 'payment_transactions', 'perfil_talento', 'points_log', 'postulaciones',
   'profiles', 'promociones', 'puesto_transferencias', 'puntos_balance', 'push_subscriptions',
   'recintos', 'recompensas',
   'sesion_inscripciones', 'speakers', 'sponsors',
