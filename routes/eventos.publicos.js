@@ -1857,7 +1857,9 @@ router.get('/slug/:slug/pagina-html/:pagina', paginaPublicaLimiter, async (req, 
     if (!evento) return res.status(404).type('text/plain').send('Esta página no existe o no está publicada.');
     cabecerasPagina(res, ALLOWED_ORIGINS);
     res.setHeader('Cache-Control', 'public, max-age=60');
-    res.send(inyectarPuente(pub.html, evento, { vista_previa: false }));
+    /* El mismo contexto que la vista previa del borrador: la página no puede
+       saber si está publicada o en vista previa (NR2). */
+    res.send(inyectarPuente(pub.html, evento, {}));
   } catch (e) { return errorPagina(res, e, { texto: true }); }
 });
 
@@ -1898,7 +1900,9 @@ router.get('/pagina-html/borrador/:token', vistaBorradorLimiter, async (req, res
     const evento = await datosPagina(b.evento.id, { barrera: false });
     cabecerasPagina(res, ALLOWED_ORIGINS);
     res.set(CABECERAS_BORRADOR);
-    res.send(inyectarPuente(b.html, evento || {}, { vista_previa: true }));
+    /* Sin `vista_previa`: la página tiene que portarse igual aquí que
+       publicada. Quien sabe que es vista previa es el host, no el HTML. */
+    res.send(inyectarPuente(b.html, evento || {}, {}));
   } catch (e) { return errorPagina(res, e); }
 });
 

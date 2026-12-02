@@ -40,7 +40,7 @@ test('la vista previa del editor sólo acepta el HTML de los orígenes de GESTEK
   const doc = documentoVistaPrevia(['https://gestek.co']);
   assert.match(doc, /permitidos\.indexOf\(e\.origin\) === -1/);
   assert.match(doc, /\["https:\/\/gestek\.co"\]/);
-  assert.match(doc, /vista_previa = true/);
+  assert.doesNotMatch(doc, /vista_previa/, 'NR2: la vista previa no se delata a la página');
 });
 
 test('la respuesta pública de la landing no lleva HTML (ni heredado, ni borrador, ni historial)', () => {

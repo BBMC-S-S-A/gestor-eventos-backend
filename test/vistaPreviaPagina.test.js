@@ -34,7 +34,7 @@ test('token válido como iframe → 200 con el borrador, no-store y noindex', as
   const r = await api.pedir(`/eventos/publicos/pagina-html/borrador/${tokenDe(g.url_vista_previa)}`, { cabeceras: IFRAME });
   assert.equal(r.status, 200);
   assert.ok(r.texto.includes(BORRADOR));
-  assert.match(r.texto, /"vista_previa":true/);
+  assert.doesNotMatch(r.texto, /vista_previa/, 'NR2: el contexto es el mismo que publicada');
   assert.equal(r.headers['cache-control'], 'no-store');
   assert.equal(r.headers['x-robots-tag'], 'noindex, nofollow');
   assert.equal(r.headers['referrer-policy'], 'no-referrer');

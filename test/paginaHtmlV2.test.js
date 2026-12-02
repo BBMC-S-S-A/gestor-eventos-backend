@@ -217,7 +217,8 @@ test('la inyección lleva version 2, evento y contexto con valores por defecto',
   const g = JSON.parse(m[1]);
   assert.equal(g.version, 2);
   assert.equal(g.evento.titulo, 'T');
-  assert.deepEqual(g.contexto, { vista_previa: true, tema: 'oscuro', idioma: 'es', invitado: false, hash: '', alto_vista: 800 });
+  /* NR2: aunque se pida, `vista_previa` no llega a la página. */
+  assert.deepEqual(g.contexto, { tema: 'oscuro', idioma: 'es', invitado: false, hash: '', alto_vista: 800 });
 });
 
 test('CSP: sandbox sólo con allow-scripts (sin popups, same-origin ni top-navigation), y form-action none', () => {
@@ -280,7 +281,7 @@ test('vista previa: el único </script del documento es el de cierre y el script
   const html = '<!doctype html><html><head><title>a </script> b</title></head><body><p>hola</p></body></html>';
   oyente({ origin: 'https://malo.co', data: { gestek: 'pintar', html, datos: {} } });
   assert.equal(escrito.length, 0, 'de otro origen no se pinta');
-  oyente({ origin: 'https://gestek.co', data: { gestek: 'pintar', html, datos: { titulo: '</script><script>alert(1)</script>' } } });
+  oyente({ origin: 'https://gestek.co', data: { gestek: 'pintar', html, contexto: { vista_previa: true, tema: 'claro' }, datos: { titulo: '</script><script>alert(1)</script>' } } });
   assert.equal(escrito.length, 1);
   const pintado = escrito[0];
   const ini = pintado.indexOf('<script>window.GESTEK=');
@@ -292,7 +293,8 @@ test('vista previa: el único </script del documento es el de cierre y el script
   new vm.Script(inyectado);   // y es JavaScript válido
   const g = /window\.GESTEK=(\{.*?\});\(function puente/.exec(inyectado);
   const global = JSON.parse(g[1]);
-  assert.equal(global.contexto.vista_previa, true);
+  /* NR2: la vista previa no se delata; el resto del contexto sí pasa. */
+  assert.deepEqual(global.contexto, { tema: 'claro', alto_vista: 800 });
   assert.equal(global.evento.titulo, '</script><script>alert(1)</script>');
 });
 
