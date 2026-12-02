@@ -3,7 +3,7 @@ const supabase = require('../lib/supabase.js');
 const { enlaceBoleta } = require('../lib/enlacePublico.js');
 const { verifySupabaseJWT } = require('../middleware/auth.js');
 const { otorgarBadge } = require('../lib/gamificacion.js');
-const { esUrlImagenSegura } = require('../lib/urls.js');
+const { esUrlImagenSegura, esUrlWebSegura } = require('../lib/urls.js');
 const { signTicketQR } = require('../lib/qr.js');
 const { enviarEmailEvento } = require('../lib/emailPlantillas.js');
 const { COLS_TARJETA } = require('../lib/expositores.js');
@@ -48,26 +48,98 @@ router.get('/', async (req, res) => {
   res.json({ profile: data });
 });
 
-/* PATCH /me — actualizar campos editables del perfil */
-router.patch('/', async (req, res) => {
-  const allowed = ['nombre', 'handle', 'avatar_url', 'telefono', 'ciudad', 'empresa', 'ocupacion', 'bio'];
+/* La marca de la cuenta (`profiles.branding`) se pinta tal cual en las páginas
+   públicas del organizador: los colores van a variables CSS y el resto a
+   texto o a enlaces. Por eso no se guarda cualquier objeto: sólo estas claves,
+   cada una con su forma. Una clave desconocida se rechaza en vez de ignorarse,
+   para que un error del panel salte aquí y no se pierda en silencio. */
+const COLOR_HEX = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+const FUENTES = ['sans', 'display', 'serif', 'mono'];
+const RADIOS = ['none', 'sm', 'md', 'lg', 'xl'];
+const textoCorto = max => v => typeof v === 'string' && v.length <= max;
+const CLAVES_BRANDING = {
+  primary   : v => typeof v === 'string' && COLOR_HEX.test(v),
+  accent    : v => typeof v === 'string' && COLOR_HEX.test(v),
+  bg        : v => typeof v === 'string' && COLOR_HEX.test(v),
+  font      : v => FUENTES.includes(v),
+  radius    : v => RADIOS.includes(v),
+  plataforma: textoCorto(80),
+  tagline   : textoCorto(200),
+  web       : v => esUrlWebSegura(v),
+  instagram : textoCorto(200),
+  whatsapp  : textoCorto(40),
+  footer    : textoCorto(500),
+};
+
+/* Devuelve { valor } con la marca limpia, o { error } con el motivo.
+   `null` vale: es «quitar la marca». Los valores vacíos o nulos de cada
+   clave se guardan como null (sin ese dato). */
+function validarBranding(branding) {
+  if (branding === null) return { valor: null };
+  if (typeof branding !== 'object' || Array.isArray(branding)) {
+    return { error: 'La marca debe ser un objeto.' };
+  }
+  const limpio = {};
+  for (const [k, v] of Object.entries(branding)) {
+    const valida = Object.prototype.hasOwnProperty.call(CLAVES_BRANDING, k) ? CLAVES_BRANDING[k] : null;
+    if (!valida) return { error: `La marca no admite el campo «${k}».` };
+    if (v === null || v === undefined || v === '') { limpio[k] = null; continue; }
+    const valor = typeof v === 'string' ? v.trim() : v;
+    if (!valida(valor)) return { error: `El valor de «${k}» en la marca no es válido.` };
+    limpio[k] = valor;
+  }
+  return { valor: limpio };
+}
+
+/* Campos de `profiles` que la propia persona puede cambiar. `empresa_logo_url`
+   y `branding` llegaron con FL-03: antes el panel los escribía directo en
+   Supabase desde el navegador, y con la autenticación propia eso no llega a
+   MariaDB. */
+const CAMPOS_EDITABLES = [
+  'nombre', 'handle', 'avatar_url', 'telefono', 'ciudad', 'empresa', 'ocupacion', 'bio',
+  'empresa_logo_url', 'branding',
+];
+
+/* Valida y normaliza el cuerpo de PATCH /me. Devuelve { updates } o { error }. */
+function prepararCambiosPerfil(body) {
   const updates = {};
-  for (const k of allowed) {
-    if (k in req.body) updates[k] = req.body[k];
+  for (const k of CAMPOS_EDITABLES) {
+    if (body && k in body) updates[k] = body[k];
   }
   if (Object.keys(updates).length === 0) {
-    return res.status(400).json({ error: 'Sin campos válidos para actualizar.' });
+    return { error: 'Sin campos válidos para actualizar.' };
   }
   if ('avatar_url' in updates && !esUrlImagenSegura(updates.avatar_url)) {
-    return res.status(400).json({ error: 'La URL de avatar no es válida.' });
+    return { error: 'La URL de avatar no es válida.' };
   }
+  if ('empresa_logo_url' in updates) {
+    if (!esUrlImagenSegura(updates.empresa_logo_url)) {
+      return { error: 'La URL del logo no es válida.' };
+    }
+    updates.empresa_logo_url = updates.empresa_logo_url ? updates.empresa_logo_url.trim() : null;
+  }
+  if ('branding' in updates) {
+    const r = validarBranding(updates.branding);
+    if (r.error) return { error: r.error };
+    updates.branding = r.valor;
+  }
+  return { updates };
+}
+
+/* PATCH /me — actualizar campos editables del perfil */
+router.patch('/', async (req, res) => {
+  const { updates, error: invalido } = prepararCambiosPerfil(req.body);
+  if (invalido) return res.status(400).json({ error: invalido });
   const { data, error } = await supabase
     .from('profiles')
     .update(updates)
     .eq('id', req.user.id)
     .select()
     .single();
-  if (error) return res.status(500).json({ error: error.message });
+  if (error) {
+    console.error('[PATCH /me] no se pudo guardar el perfil:', error.message);
+    return res.status(500).json({ error: 'No pudimos guardar tu perfil. Reintenta en un momento.' });
+  }
   if (data.nombre && data.telefono && data.ciudad) {
     otorgarBadge(req.user.id, 'perfil_completo');
   }
@@ -229,5 +301,7 @@ router.get('/expositor', async (req, res) => {
     res.status(500).json({ error: e.message });
   }
 });
+
+router._test = { prepararCambiosPerfil, validarBranding };
 
 module.exports = router;
