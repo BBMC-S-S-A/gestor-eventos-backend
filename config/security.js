@@ -161,7 +161,10 @@ function crearEnumLimiter({ max = 10, ventanaMin = 15 } = {}) {
     legacyHeaders  : false,
     handler        : rateLimitHandler,
     keyGenerator(req) {
-      const slug = String(req.params?.slug || '').toLowerCase();
+      /* Normalizado igual que lo deja `slugPublico` en la ruta: con una
+         intercalación PAD SPACE (MariaDB), `slug%20` encuentra el mismo evento
+         y sin el `trim` tendría su propio cupo de diez. */
+      const slug = String(req.params?.slug || '').trim().toLowerCase();
       return `${ipKeyGenerator(req.ip || '')}|${slug}`;
     },
   });

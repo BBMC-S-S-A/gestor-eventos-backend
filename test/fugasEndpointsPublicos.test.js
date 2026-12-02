@@ -342,3 +342,78 @@ test('D-12: ninguna respuesta de este archivo devuelve el mensaje de la base', (
   const src = fs.readFileSync(path.join(__dirname, '..', 'routes/eventos.publicos.js'), 'utf8');
   assert.equal(/json\(\{\s*error:\s*\w+\.message\s*\}\)/.test(src), false);
 });
+
+/* ── Revisión del PR #138 ─────────────────────────────────────────────── */
+
+test('D-08: /prellenar-boleta con el código NO devuelve el documento (ni tapado)', async () => {
+  TABLAS = {
+    eventos: { data: { id: 'ev-pc', owner_id: 'o1' }, error: null },
+    tickets: {
+      data: {
+        respuestas: { doc: '1098765432', ciudad: 'Ibagué', etnia: 'Ninguno', cedula_pdf: 'privado:ev/tk1/cedula.pdf' },
+        guest_nombre: 'Ana', guest_email: 'ana@x.co',
+        evento: { id: 'ev-pc', owner_id: 'o1' },
+      },
+      error: null,
+    },
+    event_form_fields: {
+      data: [
+        { id: 'doc', etiqueta: 'Documento', tipo: 'documento' },
+        { id: 'ciudad', etiqueta: 'Ciudad', tipo: 'texto' },
+        { id: 'etnia', etiqueta: 'Autorreconocimiento étnico', tipo: 'select', sensible: true },
+        { id: 'cedula_pdf', etiqueta: 'Cédula escaneada', tipo: 'archivo', sensible: true },
+      ],
+      error: null,
+    },
+  };
+  const r = await post('/slug/prellenar-codigo/prellenar-boleta', { codigo: 'BOLETA01' });
+  assert.equal(r.status, 200);
+  const cuerpo = await r.json();
+  const texto = JSON.stringify(cuerpo);
+  assert.equal(cuerpo.encontrado, true);
+  assert.equal(cuerpo.respuestas.ciudad, 'Ibagué');
+  assert.equal('doc' in cuerpo.respuestas, false, 'el documento salió en el prellenado');
+  assert.equal('etnia' in cuerpo.respuestas, false, 'un campo sensible salió en el prellenado');
+  assert.equal(texto.includes('432'), false, 'salió el documento, aunque sea tapado');
+  assert.equal(texto.includes('cedula.pdf'), false);
+  /* Lo que no se devuelve se pide otra vez: el formulario lo muestra vacío. */
+  assert.ok(cuerpo.faltan.some(f => f.id === 'doc'));
+  assert.ok(cuerpo.faltan.some(f => f.id === 'etnia'));
+});
+
+test('D-01: el slug se normaliza antes del limitador; uno imposible es 404 sin tocar la base', async () => {
+  TABLAS = {
+    eventos: { data: { id: 'ev-n', owner_id: 'o1' }, error: null },
+    event_form_fields: { data: [], error: null },
+    tickets: { data: null, error: null },
+  };
+  /* `ev-norm`, `EV-NORM` y `ev-norm%20` son el mismo evento y comparten cupo. */
+  const variantes = ['ev-norm', 'EV-NORM', 'ev-norm%20', '%20Ev-Norm%20%20'];
+  const desde = PEDIDOS.length;
+  let ultimo;
+  for (let i = 0; i < 11; i++) {
+    ultimo = await post(`/slug/${variantes[i % variantes.length]}/prellenar-boleta`, { codigo: `ZZZZZ${i}` });
+    if (i < 10) assert.equal(ultimo.status, 200, `intento ${i + 1}`);
+  }
+  assert.equal(ultimo.status, 429);
+
+  /* La base recibe el slug ya normalizado. */
+  const slugs = PEDIDOS.slice(desde).filter(q => q.tabla === 'eventos' && 'slug' in q.filtros).map(q => q.filtros.slug);
+  assert.ok(slugs.length && slugs.every(s => s === 'ev-norm'), slugs.join(','));
+
+  const antes = PEDIDOS.length;
+  for (const malo of ['ev_raro', 'ev%2Fotro', 'ev.norm', 'ñandú']) {
+    const r = await post(`/slug/${encodeURIComponent(decodeURIComponent(malo))}/prellenar-boleta`, { codigo: 'BOLETA01' });
+    assert.equal(r.status, 404, malo);
+    const r2 = await post(`/slug/${encodeURIComponent(decodeURIComponent(malo))}/prellenar`, { documento: '123' });
+    assert.equal(r2.status, 404, malo);
+  }
+  assert.equal(PEDIDOS.length, antes, 'un slug imposible llegó a la base');
+});
+
+test('D-08: /ticket/:codigo/formulario también corta a quien prueba códigos', async () => {
+  TABLAS = { tickets: { data: null, error: null } };
+  let ultimo;
+  for (let i = 0; i < 31; i++) ultimo = await post(`/ticket/NOHAY${i}/formulario`, { respuestas: {} });
+  assert.equal(ultimo.status, 429);
+});

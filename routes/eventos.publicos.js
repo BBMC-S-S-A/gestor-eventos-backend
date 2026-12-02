@@ -59,7 +59,20 @@ const { generarCodigo } = require('../lib/codigos.js');
    del formulario tapadas en la boleta. */
 const { enumLimiter, ticketLimiter } = require('../config/security.js');
 const { pageJsonPublico } = require('../lib/pageJsonPublico.js');
-const { respuestasPublicas } = require('../lib/respuestasPublicas.js');
+const { respuestasPublicas, sinDatosSensibles, esSensible } = require('../lib/respuestasPublicas.js');
+
+/* El slug de las rutas que llevan `enumLimiter`, normalizado ANTES del
+   limitador (D-01): sin espacios y en minúsculas, como lo cuenta su clave. Un
+   slug que no puede existir (`lib/slug.js` sólo genera `[a-z0-9-]`) responde
+   404 sin tocar la base ni gastar cupo: con una intercalación PAD SPACE,
+   `slug%20`, `slug%20%20`… encontrarían el mismo evento. */
+const SLUG_VALIDO = /^[a-z0-9-]+$/;
+function slugPublico(req, res, next) {
+  const slug = String(req.params?.slug || '').trim().toLowerCase();
+  if (!SLUG_VALIDO.test(slug)) return res.status(404).json({ error: 'Evento no encontrado.' });
+  req.params.slug = slug;
+  next();
+}
 const { sesionEsDelCorreo, tocaReenviar, respuestaYaEstaba } = require('../lib/yaEstabaRegistrado.js');
 
 function clientIp(req) {
@@ -619,7 +632,7 @@ router.get('/ticket/:codigo', ticketLimiter, async (req, res) => {
    Cuando no hay coincidencia contesta lo mismo que si el padrón estuviera
    vacío: `encontrado: false` y la lista de preguntas. No se distingue «no está»
    de «no hay padrón», que es lo que haría útil probar cédulas. */
-router.post('/slug/:slug/prellenar', enumLimiter, async (req, res) => {
+router.post('/slug/:slug/prellenar', slugPublico, enumLimiter, async (req, res) => {
   const doc = req.body?.documento;
   if (!doc) return res.status(400).json({ error: 'Falta el documento.' });
 
@@ -682,9 +695,14 @@ router.post('/slug/:slug/prellenar', enumLimiter, async (req, res) => {
  *
  * ── El código basta solo; el documento NO ────────────────────────────────
  *
- * El código es una llave larga y aleatoria, y no abre ninguna puerta nueva:
- * `/eventos/publicos/ticket/:codigo` ya devuelve HOY las `respuestas` de esa
- * boleta a quien lo tenga.
+ * El código es una llave larga y aleatoria, pero circula: va en URLs
+ * (`/mi-ticket/CODE`), en logs y en capturas. Por eso `/ticket/:codigo` tapa
+ * el documento y los archivos privados (D-08), y aquí, con el código, esos
+ * datos NO se devuelven: ni tapados ni enteros. Tapados no sirven, porque el
+ * prellenado se copia en el formulario y se envía con `/reservar` (un
+ * `••••••432` acabaría guardado como documento); se quitan y la persona los
+ * vuelve a escribir (salen en `faltan`). Con documento y correo no hace falta:
+ * quien pregunta ya trae el documento.
  *
  * Una cédula no es eso. No es un secreto —está impresa, se fotocopia, se deja
  * en porterías— y al otro lado están las respuestas del formulario, que en una
@@ -710,7 +728,7 @@ router.post('/slug/:slug/prellenar', enumLimiter, async (req, res) => {
  *   · Y no distingue «no existe» de «es de otro organizador»: distinguirlas es
  *     justo lo que haría útil ir probando.
  */
-router.post('/slug/:slug/prellenar-boleta', enumLimiter, async (req, res) => {
+router.post('/slug/:slug/prellenar-boleta', slugPublico, enumLimiter, async (req, res) => {
   const codigo = String(req.body?.codigo || '').trim().toUpperCase().replace(/\s+/g, '');
 
   const { data: ev } = await supabase
@@ -763,8 +781,14 @@ router.post('/slug/:slug/prellenar-boleta', enumLimiter, async (req, res) => {
      ser de otra edición, donde «Ciudad de residencia» era otra pregunta con
      otro id. Es el mismo cruce que ya usan la inscripción a un sub-evento y la
      ficha del expositor. */
-  const sabido = porEtiqueta(await camposDelEvento(deEvento), boleta.respuestas || {});
-  const respuestas = prellenar({ camposDestino: campos, sabido, yaEscrito: {} });
+  const camposOrigen = await camposDelEvento(deEvento);
+  /* Por código, lo sensible se queda fuera en los dos extremos: en la boleta
+     de origen (un campo sensible allí no se hereda aunque aquí se llame igual)
+     y en este formulario (ver arriba, «El código basta solo»). */
+  const sabido = porEtiqueta(codigo ? camposOrigen.filter(c => !esSensible(c)) : camposOrigen,
+    boleta.respuestas || {});
+  const heredadas = prellenar({ camposDestino: campos, sabido, yaEscrito: {} });
+  const respuestas = codigo ? sinDatosSensibles(heredadas, campos) : heredadas;
 
   res.json({
     encontrado: Object.keys(respuestas).length > 0 || Boolean(boleta.guest_nombre),
@@ -920,7 +944,10 @@ router.put('/contacto/:codigo', authLimiter, async (req, res) => {
   res.json({ ok: true, oculto: req.body.oculto });
 });
 
-router.post('/ticket/:codigo/formulario', async (req, res) => {
+/* `ticketLimiter` como `/ticket/:codigo`: un código que no existe responde 404
+   y uno que existe 400 («ya completado» o un error de validación), así que
+   también contesta si un código existe. Cuenta los fallos, no los aciertos. */
+router.post('/ticket/:codigo/formulario', ticketLimiter, async (req, res) => {
   const codigo = req.params.codigo.toUpperCase().trim();
   const respuestas = req.body?.respuestas && typeof req.body.respuestas === 'object' ? req.body.respuestas : {};
 
