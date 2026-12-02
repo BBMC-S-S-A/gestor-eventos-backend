@@ -220,12 +220,12 @@ test('la inyección lleva version 2, evento y contexto con valores por defecto',
   assert.deepEqual(g.contexto, { vista_previa: true, tema: 'oscuro', idioma: 'es', invitado: false, hash: '', alto_vista: 800 });
 });
 
-test('CSP: sandbox sin same-origin ni top-navigation, y form-action none', () => {
+test('CSP: sandbox sólo con allow-scripts (sin popups, same-origin ni top-navigation), y form-action none', () => {
   const h = {};
   cabecerasPagina({ removeHeader: () => {}, setHeader: (k, v) => { h[k] = v; } }, ['https://gestek.co']);
   const csp = h['Content-Security-Policy'];
-  assert.match(csp, /^sandbox allow-scripts allow-popups;/);
-  assert.doesNotMatch(csp, /allow-forms|escape-sandbox/);
+  assert.match(csp, /^sandbox allow-scripts;/);
+  assert.doesNotMatch(csp, /allow-forms|allow-popups|escape-sandbox/);
   assert.match(csp, /connect-src 'none'/);
   assert.match(csp, /default-src 'none'/);
   assert.doesNotMatch(csp, /allow-same-origin/);

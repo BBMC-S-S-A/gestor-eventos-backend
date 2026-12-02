@@ -154,7 +154,8 @@ const apiLimiter = rateLimit({
   skip(req) {
     /* Y la página propia de un evento y sus datos: los pide el iframe de cada
        visitante, y en un evento todos salen por la misma IP (la NAT del
-       recinto). Tienen su propio límite, más alto (`paginaPublicaLimiter`). */
+       recinto). Tienen sus propios límites, más altos (`paginaPublicaLimiter` y
+       `paginaDatosLimiter`). */
     return req.path.startsWith('/webhooks/') || RUTA_PAGINA_PUBLICA.test(req.path);
   },
 });
@@ -178,8 +179,14 @@ const editorPaginaLimiter = limite({ max: 30, clave: (req) => String(req.user?.i
 const validarPaginaLimiter = limite({ max: 30, clave: (req) => String(req.user?.id || 'anonimo') });
 /* La vista previa firmada del borrador: por IP. */
 const vistaBorradorLimiter = limite({ max: 60 });
-/* La página pública en HTML y sus datos: por IP, alto (un recinto entero). */
+/* La página pública en HTML: por IP, alto (un recinto entero detrás de una
+   NAT). */
 const paginaPublicaLimiter = limite({ max: 300 });
+/* Sus datos (`GESTEK.datos()`), con su PROPIO contador y más alto: cada
+   página los pide al cargar y al refrescar, y la respuesta sale de la caché
+   de 15 s (lib/datosPagina.js), así que no cuestan una lectura cada una.
+   Compartir el límite con el HTML dejaba sin página a un recinto entero. */
+const paginaDatosLimiter = limite({ max: 600 });
 
 /* ── Sanitización básica de body ─────────────────────────── */
 function sanitizeInput(value, maxLength = 50000) {
@@ -271,5 +278,5 @@ function applySecurity(app) {
 
 module.exports = {
   applySecurity, authLimiter, apiLimiter, webhookLimiter, sanitizeBody, sanitizeObject, ALLOWED_ORIGINS, explicarCorsRechazado,
-  editorPaginaLimiter, validarPaginaLimiter, vistaBorradorLimiter, paginaPublicaLimiter, buildAllowedOrigins, RUTA_PAGINA_PUBLICA, CLAVES_LARGAS, DEV_ORIGINS,
+  editorPaginaLimiter, validarPaginaLimiter, vistaBorradorLimiter, paginaPublicaLimiter, paginaDatosLimiter, buildAllowedOrigins, RUTA_PAGINA_PUBLICA, CLAVES_LARGAS, DEV_ORIGINS,
 };

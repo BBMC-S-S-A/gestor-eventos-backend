@@ -51,11 +51,13 @@ const INSTRUCCIONES =
  * Antes era un `express-rate-limit` que contaba peticiones HTTP: un lote
  * JSON-RPC con 500 `guardar_pagina_html` gastaba UN intento. Ahora se cuenta
  * cada `tools/call` dentro de `manejar`, vengan sueltas o en lote:
- *   · escrituras de la página: 30 por minuto por cuenta;
+ *   · escrituras de la página: 30 por minuto por cuenta. `guardar_landing`
+ *     cuenta también: puede quitar páginas html (y sus filas), y sin cupo un
+ *     ciclo «página nueva → landing sin ella» no tenía freno;
  *   · `validar_pagina_html`: 30 por minuto por cuenta (la lee un token de
  *     sólo lectura y revisa hasta 300.000 caracteres).
  * Y un lote trae como mucho `MAX_LOTE` peticiones (-32600 si pasa). */
-const ESCRITURAS_PAGINA = new Set(['guardar_pagina_html', 'editar_pagina_html', 'restaurar_version_pagina', 'publicar_pagina_html']);
+const ESCRITURAS_PAGINA = new Set(['guardar_pagina_html', 'editar_pagina_html', 'restaurar_version_pagina', 'publicar_pagina_html', 'guardar_landing']);
 const VALIDACIONES_PAGINA = new Set(['validar_pagina_html']);
 const MAX_LOTE = 20;
 const LIMITE_ESCRITURAS = 30;

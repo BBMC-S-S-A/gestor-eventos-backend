@@ -7,7 +7,7 @@ const {
   cabecerasPagina, inyectarPuente, documentoVistaPrevia, sinHtml,
   VERSION_PUENTE, ACCIONES, DESTINOS, EVENTOS_HOST, SECCIONES, SANDBOX, CDN_PERMITIDOS, MARCOS_PERMITIDOS, MAX_URL_EXTERNA,
 } = require('../lib/paginaHtml.js');
-const { datosPagina, datosPaginaCacheada, eventoEsPublico } = require('../lib/datosPagina.js');
+const { datosPagina, datosPaginaCacheada, eventoEsPublico, normalizarSecciones } = require('../lib/datosPagina.js');
 const paginaHtmlServicio = require('../lib/paginaHtmlServicio.js');
 const { baseFrontend } = require('../lib/frontend.js');
 /* Los mismos orígenes que CORS (incluye los de desarrollo): son los únicos
@@ -55,7 +55,7 @@ const { bloqueDeSeccion } = require('../lib/bloquesLanding.js');
 const {
   COLS_TARJETA, COLS_DIRECTORIO, CAMPOS_EDITABLES_EXPOSITOR, conZona,
 } = require('../lib/expositores.js');
-const { authLimiter, vistaBorradorLimiter, paginaPublicaLimiter } = require('../config/security.js');
+const { authLimiter, vistaBorradorLimiter, paginaPublicaLimiter, paginaDatosLimiter } = require('../config/security.js');
 const { hashDocumento, emparejar } = require('../lib/padronPrevio.js');
 const { conZonas } = require('../lib/zonasTabla.js');
 const miRegistro = require('../lib/miRegistroAnterior.js');
@@ -1823,7 +1823,11 @@ router.get('/slug/:slug', async (req, res) => {
  * frontend. Así el HTML del usuario nunca es «una página de la API» que se
  * pueda mandar por enlace. Sin la cabecera (clientes viejos, curl) se sirve:
  * el sandbox sigue aislándolo. */
-function seAbreComoIframe(req) {
+function seAbreComoIframe(req, res) {
+  /* La respuesta depende de esta cabecera (HTML o redirección): una caché
+     compartida (CDN, proxy) tiene que separarlas, o serviría el HTML a una
+     navegación de pestaña (N7). */
+  if (res) res.vary('Sec-Fetch-Dest');
   const dest = String(req.get('sec-fetch-dest') || '').toLowerCase();
   return !dest || dest === 'iframe';
 }
@@ -1843,7 +1847,7 @@ function errorPagina(res, e, { texto = false } = {}) {
 }
 
 router.get('/slug/:slug/pagina-html/:pagina', paginaPublicaLimiter, async (req, res) => {
-  if (!seAbreComoIframe(req)) {
+  if (!seAbreComoIframe(req, res)) {
     return res.redirect(302, `${baseFrontend()}/explorar/${encodeURIComponent(req.params.slug)}`);
   }
   try {
@@ -1859,11 +1863,10 @@ router.get('/slug/:slug/pagina-html/:pagina', paginaPublicaLimiter, async (req, 
 
 /* Los datos vivos de la página (`GESTEK.datos()` → el host los pide aquí y
    se los pasa al iframe). La misma barrera que la página: no público → 404. */
-router.get('/slug/:slug/pagina-datos', paginaPublicaLimiter, async (req, res) => {
+router.get('/slug/:slug/pagina-datos', paginaDatosLimiter, async (req, res) => {
   try {
-    const secciones = req.query.secciones
-      ? String(req.query.secciones).split(',').map(x => x.trim()).filter(x => SECCIONES.includes(x))
-      : undefined;
+    /* Canónicas (válidas, sin repetir, en orden): la clave de la caché. */
+    const secciones = normalizarSecciones(typeof req.query.secciones === 'string' ? req.query.secciones : undefined);
     const evento = await datosPaginaCacheada(req.params.slug, { secciones });
     if (!evento) return res.status(404).json({ error: 'Este evento no existe o no está publicado.' });
     res.set('Cache-Control', 'public, max-age=30');
@@ -1887,7 +1890,7 @@ router.get('/pagina-html/contrato', (_req, res) => {
    atado al hash del borrador. Funciona aunque el evento esté en borrador. */
 router.get('/pagina-html/borrador/:token', vistaBorradorLimiter, async (req, res) => {
   res.set(CABECERAS_BORRADOR);
-  if (!seAbreComoIframe(req)) {
+  if (!seAbreComoIframe(req, res)) {
     return res.redirect(302, `${baseFrontend()}/vista-previa/${encodeURIComponent(req.params.token)}`);
   }
   try {
@@ -1906,7 +1909,7 @@ router.get('/pagina-html/borrador/:token/datos', vistaBorradorLimiter, async (re
     const evento = await datosPagina(b.evento.id, { barrera: false });
     res.json({
       evento_id: b.evento.id, slug: b.evento.slug, titulo: b.evento.titulo,
-      pagina: b.pagina, expira_en: b.expira_en, evento,
+      pagina: b.pagina, tipo: b.tipo, hash: b.hash, expira_en: b.expira_en, evento,
     });
   } catch (e) { return errorPagina(res, e); }
 });
@@ -1914,7 +1917,7 @@ router.get('/pagina-html/borrador/:token/datos', vistaBorradorLimiter, async (re
 /* La vista previa del editor: pinta el HTML que todavía no se ha guardado,
    que le llega por `postMessage` desde el panel. También sólo como iframe. */
 router.get('/pagina-html/vista', (req, res) => {
-  if (!seAbreComoIframe(req)) return res.redirect(302, baseFrontend());
+  if (!seAbreComoIframe(req, res)) return res.redirect(302, baseFrontend());
   cabecerasPagina(res, ALLOWED_ORIGINS);
   res.setHeader('Cache-Control', 'public, max-age=300');
   res.send(documentoVistaPrevia(ALLOWED_ORIGINS));

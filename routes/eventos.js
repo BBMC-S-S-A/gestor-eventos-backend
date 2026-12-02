@@ -21,6 +21,18 @@ const { sanearCaso } = require('../lib/casoExito.js');
 const { hashDocumento, columnasSinPregunta, clave: clavePadron, ALIAS_DOCUMENTO, extraerDocumento,
   limpiarMapeo, mapeoSugerido, filasSinCruce } = require('../lib/padronPrevio.js');
 const { exige, sesion, permisosDeMiembro, SELECT_PERMISOS } = require('../core/permisos');
+
+/* Lo que cambia lo que está EN EL AIRE (N8) pide UN solo permiso,
+   `publicar_evento` («Publicar / cancelar»), venga por donde venga:
+     · publicar directo el borrador (editor),
+     · confirmar la publicación pendiente que pidió un agente,
+     · quitar una página publicada (PATCH de `paginas`, más abajo),
+     · recuperar una página eliminada (vuelve a salir su versión publicada).
+   Con PERMS_PAGINA (más abajo) se edita todo lo demás: guardar y descartar el borrador,
+   restaurar una versión AL BORRADOR, ver y RECHAZAR la pendiente (rechazar no
+   cambia nada de lo publicado). Antes un miembro con «editar página» podía
+   poner un HTML en el aire y no podía quitarlo. El dueño pasa siempre. */
+const PERMS_EN_EL_AIRE = ['publicar_evento'];
 const { sincronizarZonas, sincronizarPuertas, conZonas } = require('../lib/zonasTabla.js');
 const { topeValido, TOPE_MAX } = require('../lib/ajustesRueda.js');
 const { fallaPaginas } = require('../lib/bloquesLanding.js');
@@ -558,7 +570,7 @@ router.patch('/:id', sesion('Editar el evento: lo comprueba puedeEditarEvento / 
     /* Quitar una página html que ya está publicada la saca del sitio: eso es
        publicar, y pide `publicar_evento` a quien no es el dueño. Sus filas no
        se borran (pasan a `eliminada` y se pueden recuperar). */
-    if (fusionHtml.borradasPublicadas?.length && permisosDelMiembro && !permisosDelMiembro.has('publicar_evento')
+    if (fusionHtml.borradasPublicadas?.length && permisosDelMiembro && !PERMS_EN_EL_AIRE.some(p => permisosDelMiembro.has(p))
       && !permisosDelMiembro.has('*')) {
       return res.status(403).json({ error: 'Quitar una página publicada necesita el permiso «Publicar / cancelar».', paginas: fusionHtml.borradasPublicadas });
     }
@@ -985,6 +997,7 @@ router.get('/:id/pagina/prompt', exige(['editar_evento']), async (req, res) => {
  * `{error, detalle?}`: 422 validación, 409 hash cambiado o sin borrador, 404
  * página inexistente, 429 límite. */
 const PERMS_PAGINA = ['editar_pagina_publica', 'editar_evento'];
+/* (PERMS_EN_EL_AIRE, arriba: publicar, confirmar, quitar y recuperar.) */
 
 function responderPagina(res, e) {
   const status = e?.status || 500;
@@ -1046,7 +1059,7 @@ router.delete('/:id/paginas/:pid/html/borrador', exige(PERMS_PAGINA), editorPagi
   } catch (e) { return responderPagina(res, e); }
 });
 
-router.post('/:id/paginas/:pid/html/publicar', exige(PERMS_PAGINA), editorPaginaLimiter, async (req, res) => {
+router.post('/:id/paginas/:pid/html/publicar', exige(PERMS_EN_EL_AIRE), editorPaginaLimiter, async (req, res) => {
   try {
     const { hash, nota } = req.body || {};
     if (typeof hash !== 'string' || !hash) {
@@ -1090,7 +1103,7 @@ router.get('/:id/paginas/:pid/html/pendiente', exige(PERMS_PAGINA), async (req, 
   } catch (e) { return responderPagina(res, e); }
 });
 
-router.post('/:id/paginas/:pid/html/pendiente/confirmar', exige(PERMS_PAGINA), editorPaginaLimiter, async (req, res) => {
+router.post('/:id/paginas/:pid/html/pendiente/confirmar', exige(PERMS_EN_EL_AIRE), editorPaginaLimiter, async (req, res) => {
   try {
     const r = await paginaHtmlServicio.confirmarPendiente(req.params.id, req.params.pid, { hash: req.body?.hash, userId: req.user.id });
     anotarPagina(req, 'confirmar_publicacion_pagina', { pagina: req.params.pid }, r);
@@ -1115,8 +1128,8 @@ router.get('/:id/paginas-html/eliminadas', exige(PERMS_PAGINA), async (req, res)
 });
 
 /* Recuperarla la vuelve a poner en el aire con su última versión publicada:
-   pide lo mismo que publicar. */
-router.post('/:id/paginas-html/eliminadas/:pid/restaurar', exige(['publicar_evento']), editorPaginaLimiter, async (req, res) => {
+   pide lo mismo que publicar (PERMS_EN_EL_AIRE). */
+router.post('/:id/paginas-html/eliminadas/:pid/restaurar', exige(PERMS_EN_EL_AIRE), editorPaginaLimiter, async (req, res) => {
   try {
     const r = await paginaHtmlServicio.restaurarPaginaEliminada(req.params.id, req.params.pid, { nombre: req.body?.nombre });
     anotarPagina(req, 'restaurar_pagina_eliminada', { pagina: req.params.pid }, r);

@@ -20,10 +20,10 @@ const IFRAME = { 'sec-fetch-dest': 'iframe' };
 test('firmar/verificar: válido, alterado, caducado', () => {
   const { token } = vista.firmar({ e: 'e1', p: 'p1', h: 'a'.repeat(64) });
   const d = vista.verificar(token);
-  assert.equal(d.e, 'e1'); assert.equal(d.h, 'a'.repeat(16));
+  assert.equal(d.e, 'e1'); assert.equal(d.h, 'a'.repeat(64), 'el hash completo'); assert.equal(d.k, 'borrador');
   const [carga, firma] = token.split('.');
   assert.equal(vista.verificar(`${carga}.${firma.slice(0, -2)}xx`), null);
-  const otra = Buffer.from(JSON.stringify({ e: 'e2', p: 'p1', h: 'a'.repeat(16), x: Date.now() + 1e6 })).toString('base64url');
+  const otra = Buffer.from(JSON.stringify({ e: 'e2', p: 'p1', k: 'borrador', h: 'a'.repeat(64), x: Date.now() + 1e6 })).toString('base64url');
   assert.equal(vista.verificar(`${otra}.${firma}`), null, 'cambiar el evento invalida la firma');
   assert.equal(vista.verificar(token, { ahora: Date.now() + 31 * 60 * 1000 }), null, 'caduca a los 30 min');
 });

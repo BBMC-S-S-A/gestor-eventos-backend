@@ -91,15 +91,15 @@ test('el contrato publicado coincide con las constantes', async () => {
   });
   assert.equal(r.json.version, 2);
   assert.ok(r.json.acciones.includes('externo'));
-  assert.equal(r.json.sandbox, 'allow-scripts allow-popups');
+  assert.equal(r.json.sandbox, 'allow-scripts', 'sin allow-popups: los enlaces de fuera los abre el host');
 });
 
-test('la página publicada lleva la CSP de contención: sin red, CDN en lista blanca, sin allow-forms', async () => {
+test('la página publicada lleva la CSP de contención: sin red, CDN en lista blanca, sin allow-forms ni allow-popups', async () => {
   sembrar();
   const r = await api.pedir('/eventos/publicos/slug/feria/pagina-html/p_html', { cabeceras: IFRAME });
   const csp = r.headers['content-security-policy'];
   const dir = Object.fromEntries(csp.split(';').map(x => x.trim().split(/\s+/)).map(([k, ...v]) => [k, v]));
-  assert.deepEqual(dir.sandbox, ['allow-scripts', 'allow-popups']);
+  assert.deepEqual(dir.sandbox, ['allow-scripts']);
   assert.deepEqual(dir['default-src'], ["'none'"]);
   assert.deepEqual(dir['connect-src'], ["'none'"]);
   assert.deepEqual(dir['form-action'], ["'none'"]);
@@ -116,7 +116,7 @@ test('la página publicada lleva la CSP de contención: sin red, CDN en lista bl
   assert.deepEqual(dir['media-src'], ['https:']);
   assert.ok(dir['frame-src'].includes('https://www.youtube.com') && dir['frame-src'].includes('https://player.vimeo.com'));
   assert.ok(dir['frame-src'].includes('https://www.google.com/maps/'));
-  assert.doesNotMatch(csp, /allow-forms|allow-popups-to-escape-sandbox|allow-same-origin|allow-top-navigation/);
+  assert.doesNotMatch(csp, /allow-forms|allow-popups|allow-same-origin|allow-top-navigation/);
   const vista = await api.pedir('/eventos/publicos/pagina-html/vista', { cabeceras: IFRAME });
   assert.equal(vista.headers['content-security-policy'], csp, 'la vista previa del editor, la misma contención');
 });
