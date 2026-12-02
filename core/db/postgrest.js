@@ -233,6 +233,15 @@ function parsearSeleccion(seleccion, nivel = 0) {
          traducirlo a `columna AS alias` sería fácil y por eso mismo peligroso:
          nadie lo probaría nunca. */
       if (parte.includes(':')) noSoportado('un `select` con renombrado (`alias:columna`)');
+      /* `columna->clave`: una clave de una columna JSON, como en PostgREST
+         (`page_json->caso_exito` → `{ caso_exito: … }`). Antes caía en
+         `ident` y la consulta entera fallaba: /casos daba 500 en MySQL y el
+         padrón de invitaciones también. */
+      const flecha = /^([A-Za-z_][A-Za-z0-9_]*)->([A-Za-z_][A-Za-z0-9_]*)$/.exec(parte);
+      if (flecha) {
+        campos.push(`JSON_EXTRACT(${ident(flecha[1], 'un `select`')}, '$.${flecha[2]}') AS ${ident(flecha[2], 'un `select`')}`);
+        continue;
+      }
       campos.push(ident(parte, 'un `select`'));
       continue;
     }
@@ -261,7 +270,7 @@ function columnasDelPadre(arbol, extras = [], ctx = null) {
      daría un `SELECT a, a` — válido pero tonto, y una fila con la columna dos
      veces. */
   const sobran = [...new Set(extras)].filter(c => !puestas.has(c));
-  const todas = [...arbol.campos.map(c => pre + c),
+  const todas = [...arbol.campos.map(c => (c.startsWith('JSON_EXTRACT(') ? c.replace('JSON_EXTRACT(', `JSON_EXTRACT(${pre}`) : pre + c)),
                  ...sobran.map(c => pre + ident(c, 'una clave de embebido'))];
   return { sql: todas.join(', '), sobran };
 }
@@ -595,6 +604,17 @@ async function ejecutar(plan, { base = bd('datos') } = {}) {
 
       const { sql, params } = compilar(plan);
       filas = await base.consultar(sql, params, true);
+      /* `columna->clave`: MySQL devuelve un JSON ya leído, pero MariaDB
+         —la de muchos cPanel— devuelve texto. Se deja igual en los dos. */
+      for (const c of plan.arbol?.campos || []) {
+        const alias = c.startsWith('JSON_EXTRACT(') ? /AS `([A-Za-z0-9_]+)`$/.exec(c)?.[1] : null;
+        if (!alias) continue;
+        for (const fila of filas) {
+          if (typeof fila[alias] === 'string') {
+            try { fila[alias] = JSON.parse(fila[alias]); } catch { /* texto plano: se deja */ }
+          }
+        }
+      }
 
       if (resueltos.length) {
         await adjuntarEmbebidos(filas, plan.tabla, plan.arbol.embebidos, base);
@@ -1662,6 +1682,7 @@ module.exports._noSoportado = noSoportado;
 module.exports._valorEscribible = valorEscribible;
 module.exports._compilarConteo = compilarConteo;
 module.exports._cualificar = cualificar;
+module.exports._columnas = columnas;
 module.exports._FUNCIONES = FUNCIONES;
 module.exports._sinLaZ = sinLaZ;
 module.exports._arreglarFechas = arreglarFechas;
