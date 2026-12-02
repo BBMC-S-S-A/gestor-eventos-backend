@@ -96,3 +96,71 @@ test('no se cuela nada secreto en la respuesta', () => {
   assert.ok(!prohibidas.test(sinComentarios),
     'se está publicando algo que parece una credencial en una ruta pública');
 });
+
+/* ── Entrar con Google (hallazgo L4) ───────────────────────────────────────
+ *
+ * Con la identidad propia encendida, si falta una variable de Google el botón
+ * contesta 503 y casi nadie entra; si `GOOGLE_AUTH_REDIRECT` sigue apuntando a
+ * Supabase, Google enseña «ir a ….supabase.co». Las dos cosas se ven ahora en
+ * `/health`, sin probar el login a ciegas. */
+
+const http = require('node:http');
+
+function pedirHealth(app) {
+  return new Promise((resolve, reject) => {
+    const srv = app.listen(0, () => {
+      http.get(`http://127.0.0.1:${srv.address().port}/health`, (res) => {
+        let datos = '';
+        res.on('data', (c) => { datos += c; });
+        res.on('end', () => { srv.close(); resolve({ status: res.statusCode, cuerpo: JSON.parse(datos) }); });
+      }).on('error', (e) => { srv.close(); reject(e); });
+    });
+  });
+}
+
+test('/health dice si Google está configurado y sólo el host de su redirect', async () => {
+  const config = require('../core/config');
+  const antes = {
+    GOOGLE_CLIENT_ID    : config.GOOGLE_CLIENT_ID,
+    GOOGLE_CLIENT_SECRET: config.GOOGLE_CLIENT_SECRET,
+    GOOGLE_AUTH_REDIRECT: config.GOOGLE_AUTH_REDIRECT,
+  };
+  process.env.SUPABASE_URL = process.env.SUPABASE_URL || 'https://ficticio.supabase.co';
+  process.env.SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_KEY || 'falsa';
+  const app = require('../index.js');
+
+  try {
+    config.GOOGLE_CLIENT_ID = 'id-de-prueba.apps.googleusercontent.com';
+    config.GOOGLE_CLIENT_SECRET = 'secreto-que-no-debe-salir';
+    config.GOOGLE_AUTH_REDIRECT = 'https://api.ejemplo.test/auth/google/callback?x=1';
+
+    let r = await pedirHealth(app);
+    assert.equal(r.status, 200);
+    assert.equal(r.cuerpo.google_login, true);
+    assert.equal(r.cuerpo.google_redirect_host, 'api.ejemplo.test');
+
+    const crudo = JSON.stringify(r.cuerpo);
+    assert.ok(!crudo.includes('secreto-que-no-debe-salir'), 'se publicó el secreto de Google');
+    assert.ok(!crudo.includes('id-de-prueba'), 'se publicó el client_id de Google');
+    assert.ok(!crudo.includes('/auth/google/callback'), 'se publicó la URL completa y no sólo el host');
+
+    /* Falta una variable: el botón daría 503, y /health tiene que decirlo. */
+    config.GOOGLE_CLIENT_SECRET = null;
+    r = await pedirHealth(app);
+    assert.equal(r.cuerpo.google_login, false);
+    assert.equal(r.cuerpo.google_redirect_host, 'api.ejemplo.test');
+
+    /* Sin redirect, o con basura, sale null en vez de tumbar la ruta. */
+    config.GOOGLE_AUTH_REDIRECT = 'esto no es una url';
+    r = await pedirHealth(app);
+    assert.equal(r.status, 200);
+    assert.equal(r.cuerpo.google_redirect_host, null);
+
+    config.GOOGLE_AUTH_REDIRECT = null;
+    r = await pedirHealth(app);
+    assert.equal(r.cuerpo.google_login, false);
+    assert.equal(r.cuerpo.google_redirect_host, null);
+  } finally {
+    Object.assign(config, antes);
+  }
+});

@@ -54,6 +54,12 @@ app.get('/', publica('Portada de la API: dice qué es esto y qué endpoints hay.
    lo miran, y leerlo dos veces invita a que uno de los dos se quede viejo. */
 const configPropia = require('./core/config');
 
+/* Sólo el host de una URL, o `null` si no hay o no se entiende. */
+function hostDe(url) {
+  if (!url) return null;
+  try { return new URL(url).host || null; } catch { return null; }
+}
+
 app.get('/health', publica('Latido del servidor: lo consultan el panel de cPanel y cualquier vigilante externo. Trae el commit desplegado para poder comparar Render contra cPanel sin entrar a mirar archivos.'), async (_req, res) => {
   const { commitDesplegado, commitCorto } = require('./lib/version.js');
   const cuerpo = {
@@ -86,6 +92,23 @@ app.get('/health', publica('Latido del servidor: lo consultan el panel de cPanel
       DATOS_PROPIOS   : configPropia.DATOS_PROPIOS,
     },
   };
+
+  /* ── ¿Entrar con Google puede funcionar? ────────────────────────────────
+   *
+   * Con `AUTH_PROPIA` encendida, el botón de Google llama a `/auth/google`,
+   * y si falta una de las tres variables de Google ese botón contesta 503.
+   * El 85 % de las cuentas entra sólo con Google, así que eso deja fuera a
+   * casi todo el mundo, y desde fuera no había forma de verlo sin probar.
+   *
+   * `google_redirect_host` es para el otro fallo: que `GOOGLE_AUTH_REDIRECT`
+   * siga apuntando a Supabase (o a otro sitio), que es lo que hace que Google
+   * muestre «ir a ….supabase.co». Va SÓLO el host —ni la ruta, ni el
+   * esquema, ni el `client_id`—: es el mismo dato que Google enseña en su
+   * pantalla a cualquiera que pulse el botón, así que no publica nada nuevo.
+   * Si la variable no está o no es una URL, sale `null`. */
+  const google = require('./modules/auth/google.js');
+  cuerpo.google_login = google.configurado();
+  cuerpo.google_redirect_host = hostDe(configPropia.GOOGLE_AUTH_REDIRECT);
 
   /* ── ¿MySQL contesta? ───────────────────────────────────────────────────
    *
