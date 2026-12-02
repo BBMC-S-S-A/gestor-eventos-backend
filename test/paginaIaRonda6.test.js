@@ -129,7 +129,8 @@ test('registrar_stand acepta los campos de su editor', () => {
     beneficios: ['Apareces en el mapa', 'Das puntos'], texto_boton: 'Registrar mi stand', url: '',
   } })), null);
   assert.equal(fallaPaginas(enBloques({ id: 'b', type: 'registrar_stand', data: { url: '#boletas' } })), null);
-  assert.match(fallaPaginas(enBloques({ id: 'b', type: 'registrar_stand', data: { url: 'javascript:x' } })), /http\(s\)/);
+  assert.match(fallaPaginas(enBloques({ id: 'b', type: 'registrar_stand', data: { url: 'javascript:x' } })), /no puede ser/);
+  for (const u of ['boletas', 'www.miempresa.com/contacto', 'wa.me/57300']) assert.equal(fallaPaginas(enBloques({ id: 'b', type: 'registrar_stand', data: { url: u } })), null, u);
   assert.match(fallaPaginas(enBloques({ id: 'b', type: 'registrar_stand', data: { beneficios: [1] } })), /sólo admite texto/);
   assert.ok(catalogoPublico().find(b => b.type === 'registrar_stand').campos.some(c => c.nombre === 'beneficios'));
 });
@@ -172,7 +173,10 @@ test('N3: el tipo url del catálogo rechaza // y /\\ al principio', () => {
   const def = { tipo: 'url' };
   for (const malo of ['//malo.co', '/\\malo.co', '//', 'javascript:x']) assert.ok(fallaValor('url', def, malo), malo);
   for (const bueno of ['/eventos/x', '/', '#boletas', 'https://a.co', 'http://a.co/x', '']) assert.equal(fallaValor('url', def, bueno), null, bueno);
-  assert.match(fallaPaginas(enBloques({ id: 'b', type: 'cta', data: { url: '//malo.co' } })), /«\/\/»/);
+  assert.match(fallaPaginas(enBloques({ id: 'b', type: 'cta', data: { url: '//malo.co' } })), /no puede ser/);
+  // P1: el tipo url del catálogo acepta lo mismo que el lienzo y el render.
+  for (const u of ['youtu.be/abc', 'www.x.com', 'mailto:a@b.co', 'tel:+57300', 'wa.me/57300']) assert.equal(fallaValor('url', def, u), null, u);
+  for (const u of ['data:text/html,x', 'vbscript:x', ' JaVa\tscript:x']) assert.ok(fallaValor('url', def, u), u);
 });
 
 /* ── N4 ──────────────────────────────────────────────────────────────────── */
