@@ -10,6 +10,9 @@
 -- (evento, página): como mucho un `borrador`, el publicado vigente es la fila
 -- `publicado` con la `version` mayor, y hasta 5 filas `historial`. Esas reglas
 -- las mantiene lib/paginaHtmlServicio.js (MySQL no tiene índices parciales).
+-- `pendiente`: lo que un agente pidió publicar y el dueño aún no confirmó
+-- (como mucho una por página). `eliminada`: filas de una página que se quitó
+-- de la landing; se conservan para poder recuperarla (borrado suave).
 --
 -- Sólo la lee el service role: RLS activado y sin políticas para anon ni
 -- authenticated. No se añade a ningún disparador.
@@ -20,7 +23,7 @@ create table if not exists public.paginas_html (
   id          uuid primary key default gen_random_uuid(),
   evento_id   uuid not null references public.eventos(id) on delete cascade,
   pagina_id   text not null,
-  estado      text not null check (estado in ('borrador', 'publicado', 'historial')),
+  estado      text not null check (estado in ('borrador', 'pendiente', 'publicado', 'historial', 'eliminada')),
   version     int null,
   html        text not null,
   hash        char(64) not null,

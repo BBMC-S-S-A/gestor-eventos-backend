@@ -1,11 +1,15 @@
 -- 011 · La página hecha por IA guarda su HTML aparte — en MySQL
 --
 --   0141  paginas_html: borrador, publicado e historial de la página propia
+--   0142  paginas_html: estados `pendiente` y `eliminada` (en MySQL `estado` es
+--         VARCHAR(16) sin CHECK: no hay nada que cambiar)
 --
 -- El HTML sale de `eventos.paginas` (ver db/migrations/0141_paginas_html.sql).
 -- `id` es CHAR(36) generado en la aplicación; `html` es LONGTEXT porque una
 -- página puede pasar de 64 KB. Las reglas «un borrador» y «el publicado es la
--- versión mayor» las mantiene lib/paginaHtmlServicio.js.
+-- versión mayor» las mantiene lib/paginaHtmlServicio.js. `estado`: borrador,
+-- pendiente (lo pidió un agente; lo confirma el dueño), publicado, historial
+-- o eliminada (página quitada de la landing, recuperable).
 --
 -- Después de aplicarla: `npm run migrar:paginas-html` (idempotente).
 

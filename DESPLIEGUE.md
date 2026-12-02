@@ -203,3 +203,12 @@ npm run migrar:paginas-html -- --ver # sólo cuenta
 Es idempotente. Mientras no se corra, las páginas siguen sirviéndose (el HTML
 heredado se lee como publicado v1). Variable opcional: `PAGINA_VISTA_SECRET`
 (firma los enlaces de vista previa; si falta se deriva de `JWT_SECRET`).
+
+Si la 0141 ya se había aplicado antes de los estados `pendiente` y `eliminada`,
+aplicar también `db/migrations/0142_paginas_html_pendiente_eliminada.sql`
+(idempotente; en MySQL no hace falta nada).
+
+La página propia se sirve con una CSP de contención (sin red: `connect-src
+'none'`; scripts y estilos sólo en línea o de cdn.tailwindcss.com,
+cdn.jsdelivr.net, unpkg.com y cdnjs.cloudflare.com). Ver `politicaPagina` en
+`lib/paginaHtml.js`.

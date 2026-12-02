@@ -174,6 +174,8 @@ function limite({ max, clave }) {
 }
 /* Escrituras del editor (guardar, publicar, restaurar, descartar…): por cuenta. */
 const editorPaginaLimiter = limite({ max: 30, clave: (req) => String(req.user?.id || 'anonimo') });
+/* Validar el HTML (revisarHtml sobre hasta 300.000 caracteres): por cuenta. */
+const validarPaginaLimiter = limite({ max: 30, clave: (req) => String(req.user?.id || 'anonimo') });
 /* La vista previa firmada del borrador: por IP. */
 const vistaBorradorLimiter = limite({ max: 60 });
 /* La página pública en HTML y sus datos: por IP, alto (un recinto entero). */
@@ -269,5 +271,5 @@ function applySecurity(app) {
 
 module.exports = {
   applySecurity, authLimiter, apiLimiter, webhookLimiter, sanitizeBody, sanitizeObject, ALLOWED_ORIGINS, explicarCorsRechazado,
-  editorPaginaLimiter, vistaBorradorLimiter, paginaPublicaLimiter, buildAllowedOrigins, RUTA_PAGINA_PUBLICA, CLAVES_LARGAS, DEV_ORIGINS,
+  editorPaginaLimiter, validarPaginaLimiter, vistaBorradorLimiter, paginaPublicaLimiter, buildAllowedOrigins, RUTA_PAGINA_PUBLICA, CLAVES_LARGAS, DEV_ORIGINS,
 };

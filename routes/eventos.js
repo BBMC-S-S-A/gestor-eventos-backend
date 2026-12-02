@@ -26,7 +26,7 @@ const { topeValido, TOPE_MAX } = require('../lib/ajustesRueda.js');
 const { fallaPaginas } = require('../lib/bloquesLanding.js');
 const paginaHtmlServicio = require('../lib/paginaHtmlServicio.js');
 const { anotarAccionDelAgente } = require('../lib/auditarAgente.js');
-const { editorPaginaLimiter } = require('../config/security.js');
+const { editorPaginaLimiter, validarPaginaLimiter } = require('../config/security.js');
 
 /* El padrón es parte de configurar el formulario del evento, así que pide lo
    mismo que editarlo. Se declara para el censo de la fase 7 en vez de dejarlo
@@ -555,6 +555,13 @@ router.patch('/:id', sesion('Editar el evento: lo comprueba puedeEditarEvento / 
   if (updatesFinales.paginas !== undefined && Array.isArray(updatesFinales.paginas)) {
     fusionHtml = paginaHtmlServicio.fusionarPaginasHtml(actual.paginas, updatesFinales.paginas);
     if (fusionHtml.error) return res.status(400).json({ error: fusionHtml.error });
+    /* Quitar una página html que ya está publicada la saca del sitio: eso es
+       publicar, y pide `publicar_evento` a quien no es el dueño. Sus filas no
+       se borran (pasan a `eliminada` y se pueden recuperar). */
+    if (fusionHtml.borradasPublicadas?.length && permisosDelMiembro && !permisosDelMiembro.has('publicar_evento')
+      && !permisosDelMiembro.has('*')) {
+      return res.status(403).json({ error: 'Quitar una página publicada necesita el permiso «Publicar / cancelar».', paginas: fusionHtml.borradasPublicadas });
+    }
     updatesFinales.paginas = fusionHtml.paginas;
   }
   if (updatesFinales.paginas !== undefined) {
@@ -590,10 +597,12 @@ router.patch('/:id', sesion('Editar el evento: lo comprueba puedeEditarEvento / 
   auditar(req, data.id, 'evento.editar', { entidad: 'evento', entidadId: data.id, detalle: { campos: Object.keys(updatesFinales) } });
 
   if (fusionHtml?.borradas?.length) {
-    await paginaHtmlServicio.borrarFilasDePaginas(data.id, fusionHtml.borradas).catch((e) => {
-      console.error(`[eventos] filas de páginas html borradas de ${data.id}: ${e.message}`);
+    await paginaHtmlServicio.retirarPaginas(data.id, fusionHtml.borradas).catch((e) => {
+      console.error(`[eventos] páginas html retiradas de ${data.id}: ${e.message}`);
     });
   }
+  /* `GESTEK.evento` se cachea 15 s por slug (lib/datosPagina.js). */
+  try { require('../lib/datosPagina.js').invalidarDatosPagina(data.slug); } catch { /* sin caché */ }
 
   /* Subir el aforo libera sitio en TODOS los tipos de boleta a la vez, así que
      hay que recorrerlos: la lista de espera es por tipo. En segundo plano —el
@@ -1004,7 +1013,7 @@ router.get('/:id/pagina/datos', exige(PERMS_PAGINA), async (req, res) => {
   } catch (e) { return responderPagina(res, e); }
 });
 
-router.post('/:id/pagina/validar', exige(PERMS_PAGINA), async (req, res) => {
+router.post('/:id/pagina/validar', exige(PERMS_PAGINA), validarPaginaLimiter, async (req, res) => {
   try {
     res.json(await paginaHtmlServicio.validar(req.params.id, req.body?.html));
   } catch (e) { return responderPagina(res, e); }
@@ -1066,6 +1075,52 @@ router.post('/:id/paginas/:pid/html/versiones/:v/restaurar', exige(PERMS_PAGINA)
 router.post('/:id/paginas/:pid/html/vista-previa', exige(PERMS_PAGINA), editorPaginaLimiter, async (req, res) => {
   try {
     res.json(await paginaHtmlServicio.vistaPrevia(req.params.id, req.params.pid));
+  } catch (e) { return responderPagina(res, e); }
+});
+
+/* ── La publicación PENDIENTE (la pide un agente por MCP; la decide el dueño)
+ *
+ * `publicar_pagina_html` no publica: deja una fila `pendiente`. Aquí la ve
+ * quien puede editar la página (con su enlace de vista previa) y la confirma
+ * —con el hash completo de lo que vio— o la rechaza. */
+router.get('/:id/paginas/:pid/html/pendiente', exige(PERMS_PAGINA), async (req, res) => {
+  try {
+    res.set('Cache-Control', 'private, no-store');
+    res.json(await paginaHtmlServicio.verPendiente(req.params.id, req.params.pid));
+  } catch (e) { return responderPagina(res, e); }
+});
+
+router.post('/:id/paginas/:pid/html/pendiente/confirmar', exige(PERMS_PAGINA), editorPaginaLimiter, async (req, res) => {
+  try {
+    const r = await paginaHtmlServicio.confirmarPendiente(req.params.id, req.params.pid, { hash: req.body?.hash, userId: req.user.id });
+    anotarPagina(req, 'confirmar_publicacion_pagina', { pagina: req.params.pid }, r);
+    res.json(r);
+  } catch (e) { return responderPagina(res, e); }
+});
+
+router.post('/:id/paginas/:pid/html/pendiente/rechazar', exige(PERMS_PAGINA), editorPaginaLimiter, async (req, res) => {
+  try {
+    const r = await paginaHtmlServicio.rechazarPendiente(req.params.id, req.params.pid);
+    anotarPagina(req, 'rechazar_publicacion_pagina', { pagina: req.params.pid }, r);
+    res.json(r);
+  } catch (e) { return responderPagina(res, e); }
+});
+
+/* ── Páginas html quitadas de la landing (borrado suave) ── */
+router.get('/:id/paginas-html/eliminadas', exige(PERMS_PAGINA), async (req, res) => {
+  try {
+    res.set('Cache-Control', 'private, no-store');
+    res.json(await paginaHtmlServicio.paginasEliminadas(req.params.id));
+  } catch (e) { return responderPagina(res, e); }
+});
+
+/* Recuperarla la vuelve a poner en el aire con su última versión publicada:
+   pide lo mismo que publicar. */
+router.post('/:id/paginas-html/eliminadas/:pid/restaurar', exige(['publicar_evento']), editorPaginaLimiter, async (req, res) => {
+  try {
+    const r = await paginaHtmlServicio.restaurarPaginaEliminada(req.params.id, req.params.pid, { nombre: req.body?.nombre });
+    anotarPagina(req, 'restaurar_pagina_eliminada', { pagina: req.params.pid }, r);
+    res.json(r);
   } catch (e) { return responderPagina(res, e); }
 });
 

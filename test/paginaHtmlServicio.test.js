@@ -31,10 +31,12 @@ beforeEach(() => {
 
 const filas = (estado) => db._tablas.paginas_html.filter(f => !estado || f.estado === estado);
 const paginaDe = (id = 'p_html') => db._tablas.eventos[0].paginas.find(p => p.id === id);
+/* Publicar como lo hace el editor: con el hash completo del borrador actual. */
+const publicarYa = (pagina, op = {}) => s.publicar('e1', pagina, { hash: filas('borrador').find(f => !pagina || f.pagina_id === pagina)?.hash, ...op });
 
 test('guardar crea el borrador, firma la vista previa y no toca el publicado', async () => {
   await s.guardarBorrador('e1', undefined, HTML(1));
-  const r1 = await s.publicar('e1', undefined, {});
+  const r1 = await publicarYa();
   assert.equal(r1.version, 1);
   const r = await s.guardarBorrador('e1', 'p_html', HTML(2), { nota: 'otra', via: 'agente', userId: 'u1' });
   assert.equal(r.ok, true);
@@ -62,7 +64,7 @@ test('un HTML con errores no se guarda (422 con el detalle)', async () => {
 
 test('publicar sube la versión y manda la anterior al historial', async () => {
   await s.guardarBorrador('e1', undefined, HTML(1));
-  await s.publicar('e1', undefined, {});
+  await publicarYa();
   const g = await s.guardarBorrador('e1', undefined, HTML(2));
   const r = await s.publicar('e1', undefined, { hash: g.borrador.hash });
   assert.equal(r.version, 2);
@@ -81,7 +83,7 @@ test('publicar sube la versión y manda la anterior al historial', async () => {
 test('el historial guarda como mucho 5', async () => {
   for (let i = 1; i <= 7; i++) {
     await s.guardarBorrador('e1', undefined, HTML(i));
-    await s.publicar('e1', undefined, {});
+    await publicarYa();
   }
   const { versiones } = await s.versiones('e1');
   assert.deepEqual(versiones.map(v => v.version), [7, 6, 5, 4, 3, 2]);
@@ -91,23 +93,27 @@ test('el historial guarda como mucho 5', async () => {
 });
 
 test('publicar sin borrador → 409; con un hash distinto → 409 y no publica', async () => {
-  await assert.rejects(s.publicar('e1', undefined, {}), (e) => e.status === 409);
+  await assert.rejects(publicarYa(), (e) => e.status === 409);
   await s.guardarBorrador('e1', undefined, HTML(1));
   await assert.rejects(s.publicar('e1', undefined, { hash: sha256('otro') }), (e) => e.status === 409 && /cambió/.test(e.message));
   assert.equal(filas('publicado').length, 0);
-  const ok = await s.publicar('e1', undefined, { hash: sha256(HTML(1)).slice(0, 16) });
-  assert.equal(ok.version, 1, 'el prefijo de 16 del token de vista previa también vale');
+  await assert.rejects(s.publicar('e1', undefined, { hash: sha256(HTML(1)).slice(0, 16) }), (e) => e.status === 400,
+    'un prefijo (el del token de vista previa) ya no vale: hash completo');
+  await assert.rejects(s.publicar('e1', undefined, {}), (e) => e.status === 400 && /hash/.test(e.message), 'sin hash, 400');
+  assert.equal(filas('publicado').length, 0);
+  const ok = await s.publicar('e1', undefined, { hash: sha256(HTML(1)) });
+  assert.equal(ok.version, 1);
 });
 
 test('evento en borrador: publica la página y avisa', async () => {
   db._tablas.eventos[0].estado = 'borrador';
   await s.guardarBorrador('e1', undefined, HTML(1));
-  const r = await s.publicar('e1', undefined, {});
+  const r = await publicarYa();
   assert.match(r.aviso, /evento está en borrador/);
 });
 
 test('restaurar deja la versión en el borrador y no publica', async () => {
-  for (let i = 1; i <= 3; i++) { await s.guardarBorrador('e1', undefined, HTML(i)); await s.publicar('e1', undefined, {}); }
+  for (let i = 1; i <= 3; i++) { await s.guardarBorrador('e1', undefined, HTML(i)); await publicarYa(); }
   const r = await s.restaurar('e1', undefined, 1);
   assert.equal(r.borrador.hash, sha256(HTML(1)));
   assert.equal(filas('publicado')[0].version, 3);
@@ -131,7 +137,7 @@ test('editar: cada `buscar` una sola vez; si no, error y nada cambia', async () 
 
 test('editar sin borrador parte del publicado', async () => {
   await s.guardarBorrador('e1', undefined, HTML(1));
-  await s.publicar('e1', undefined, {});
+  await publicarYa();
   await s.editarBorrador('e1', undefined, [{ buscar: 'Versión 1', poner: 'Versión 1b' }]);
   assert.match(filas('borrador')[0].html, /Versión 1b/);
   assert.match(filas('publicado')[0].html, /Versión 1</);
@@ -195,7 +201,7 @@ test('lectura de respaldo: una página con html heredado cuenta como publicada v
   const v = await s.versiones('e1');
   assert.deepEqual(v.versiones.map(x => x.version), [1]);
   await s.guardarBorrador('e1', undefined, HTML(2));
-  const r = await s.publicar('e1', undefined, {});
+  const r = await publicarYa();
   assert.equal(r.version, 2);
   assert.deepEqual(filas('historial').map(f => f.version), [1], 'el heredado pasa al historial');
   assert.equal(paginaDe().html, undefined, 'y sale de `paginas`');
@@ -203,7 +209,7 @@ test('lectura de respaldo: una página con html heredado cuenta como publicada v
 
 test('publicadoPorSlug aplica la barrera: borrador → null', async () => {
   await s.guardarBorrador('e1', undefined, HTML(1));
-  await s.publicar('e1', undefined, {});
+  await publicarYa();
   assert.ok(await s.publicadoPorSlug('feria', 'p_html'));
   assert.ok(await s.publicadoPorSlug('feria', '1'), 'también por índice');
   db._tablas.eventos[0].estado = 'borrador';
@@ -212,7 +218,7 @@ test('publicadoPorSlug aplica la barrera: borrador → null', async () => {
 
 test('descartar borra el borrador y deja lo publicado', async () => {
   await s.guardarBorrador('e1', undefined, HTML(1));
-  await s.publicar('e1', undefined, {});
+  await publicarYa();
   await s.guardarBorrador('e1', undefined, HTML(2));
   assert.deepEqual(await s.descartarBorrador('e1'), { ok: true });
   assert.equal(filas('borrador').length, 0);
