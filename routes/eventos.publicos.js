@@ -3,7 +3,13 @@ const express = require('express');
 const { esSoporteDeEventos } = require('../lib/soporteEventos.js');
 const crypto = require('crypto');
 const supabase = require('../lib/supabase.js');
-const { cabecerasPagina, datosPublicos, documentoPagina, documentoVistaPrevia, sinHtml } = require('../lib/paginaHtml.js');
+const {
+  cabecerasPagina, inyectarPuente, documentoVistaPrevia, sinHtml,
+  VERSION_PUENTE, ACCIONES, DESTINOS, EVENTOS_HOST, SECCIONES,
+} = require('../lib/paginaHtml.js');
+const { datosPagina, eventoEsPublico } = require('../lib/datosPagina.js');
+const paginaHtmlServicio = require('../lib/paginaHtmlServicio.js');
+const { baseFrontend } = require('../lib/frontend.js');
 /* Los mismos orígenes que CORS (incluye los de desarrollo): son los únicos
    que pueden meter la página propia en un iframe. */
 const { ALLOWED_ORIGINS } = require('../config/security.js');
@@ -49,7 +55,7 @@ const { bloqueDeSeccion } = require('../lib/bloquesLanding.js');
 const {
   COLS_TARJETA, COLS_DIRECTORIO, CAMPOS_EDITABLES_EXPOSITOR, conZona,
 } = require('../lib/expositores.js');
-const { authLimiter } = require('../config/security.js');
+const { authLimiter, vistaBorradorLimiter, paginaPublicaLimiter } = require('../config/security.js');
 const { hashDocumento, emparejar } = require('../lib/padronPrevio.js');
 const { conZonas } = require('../lib/zonasTabla.js');
 const miRegistro = require('../lib/miRegistroAnterior.js');
@@ -1458,7 +1464,9 @@ router.get('/slug/:slug', async (req, res) => {
    * pública la mira, lo dice de frente y no deja comprar más. Un borrador sí
    * sigue siendo 404: ahí no hay nadie a quien avisar. */
   const cancelado = evento?.estado === 'cancelado';
-  if (!evento || (evento.estado !== 'publicado' && !cancelado && !puedePrevisualizar)) {
+  /* `eventoEsPublico` (lib/datosPagina.js) es la misma barrera que usan la
+     página propia en HTML y sus datos: una sola regla de «qué es público». */
+  if (!evento || (!eventoEsPublico(evento) && !puedePrevisualizar)) {
     return res.status(404).json({ error: 'Este evento no existe o no está publicado.' });
   }
   if (cancelado) evento.cancelado = true;
@@ -1804,44 +1812,107 @@ router.get('/slug/:slug', async (req, res) => {
   res.json({ evento: conSitio(await conZonas(evento)) });
 });
 
-/* ── Página propia en HTML (lib/paginaHtml.js) ─────────────────────────────
+/* ── Página propia en HTML (lib/paginaHtml.js, lib/paginaHtmlServicio.js) ──
  *
  * Se sirve desde la API y no desde la página de GESTEK, con `sandbox` en la
  * cabecera: el HTML lo escribió el organizador (o su IA) y lo ve todo el
- * público, así que no puede correr con el origen de GESTEK. */
-router.get('/slug/:slug/pagina-html/:pagina', async (req, res) => {
-  const origenes = ALLOWED_ORIGINS;
-  const { data: evento, error } = await supabase
-    .from('eventos')
-    .select(`id, slug, titulo, fecha_inicio, fecha_fin, timezone, location_nombre, location_direccion,
-             modalidad, estado, owner_id, paginas,
-             ticket_types(id, nombre, descripcion, precio, currency, cupo, vendidos, orden, activo, visible_publico)`)
-    .eq('slug', req.params.slug)
-    .is('deleted_at', null)
-    .maybeSingle();
-  if (error) return res.status(500).type('text/plain').send('No se pudo cargar la página.');
-  const pagina = (Array.isArray(evento?.paginas) ? evento.paginas : [])
-    .find((p, i) => p?.modo === 'html' && (p.id === req.params.pagina || String(i) === req.params.pagina));
-  if (!evento || evento.estado === 'borrador' || !pagina?.html) {
-    return res.status(404).type('text/plain').send('Esta página no existe o no está publicada.');
+ * público, así que no puede correr con el origen de GESTEK.
+ *
+ * Y SÓLO como iframe: si el navegador dice que lo abre como pestaña
+ * (`Sec-Fetch-Dest: document`), se redirige a la página del evento en el
+ * frontend. Así el HTML del usuario nunca es «una página de la API» que se
+ * pueda mandar por enlace. Sin la cabecera (clientes viejos, curl) se sirve:
+ * el sandbox sigue aislándolo. */
+function seAbreComoIframe(req) {
+  const dest = String(req.get('sec-fetch-dest') || '').toLowerCase();
+  return !dest || dest === 'iframe';
+}
+
+const CABECERAS_BORRADOR = {
+  'Cache-Control': 'no-store',
+  'X-Robots-Tag': 'noindex, nofollow',
+  'Referrer-Policy': 'no-referrer',
+};
+
+function errorPagina(res, e, { texto = false } = {}) {
+  const status = e?.status || 500;
+  const mensaje = status >= 500 ? 'No se pudo cargar la página.' : e.message;
+  if (status >= 500) console.error('[pagina-html]', e?.message);
+  if (texto) return res.status(status).type('text/plain').send(mensaje);
+  return res.status(status).json({ error: mensaje, ...(e?.detalle !== undefined && status < 500 ? { detalle: e.detalle } : {}) });
+}
+
+router.get('/slug/:slug/pagina-html/:pagina', paginaPublicaLimiter, async (req, res) => {
+  if (!seAbreComoIframe(req)) {
+    return res.redirect(302, `${baseFrontend()}/explorar/${encodeURIComponent(req.params.slug)}`);
   }
-  let listas = new Map();
-  try { listas = await listasDeEntrada((evento.ticket_types || []).map(t => t.id)); } catch { /* sin listas */ }
-  const boletas = (evento.ticket_types || [])
-    .filter(t => t.activo && t.visible_publico !== false && listas.get(t.id) == null)
-    .sort((a, b) => (a.orden || 0) - (b.orden || 0));
-  cabecerasPagina(res, origenes);
-  res.setHeader('Cache-Control', 'public, max-age=60');
-  res.send(documentoPagina(pagina.html, datosPublicos(evento, boletas)));
+  try {
+    const pub = await paginaHtmlServicio.publicadoPorSlug(req.params.slug, req.params.pagina);
+    if (!pub) return res.status(404).type('text/plain').send('Esta página no existe o no está publicada.');
+    const evento = await datosPagina(pub.evento.id, { barrera: true });
+    if (!evento) return res.status(404).type('text/plain').send('Esta página no existe o no está publicada.');
+    cabecerasPagina(res, ALLOWED_ORIGINS);
+    res.setHeader('Cache-Control', 'public, max-age=60');
+    res.send(inyectarPuente(pub.html, evento, { vista_previa: false }));
+  } catch (e) { return errorPagina(res, e, { texto: true }); }
+});
+
+/* Los datos vivos de la página (`GESTEK.datos()` → el host los pide aquí y
+   se los pasa al iframe). La misma barrera que la página: no público → 404. */
+router.get('/slug/:slug/pagina-datos', paginaPublicaLimiter, async (req, res) => {
+  try {
+    const secciones = req.query.secciones
+      ? String(req.query.secciones).split(',').map(x => x.trim()).filter(x => SECCIONES.includes(x))
+      : undefined;
+    const evento = await datosPagina(req.params.slug, { barrera: true, porSlug: true, secciones });
+    if (!evento) return res.status(404).json({ error: 'Este evento no existe o no está publicado.' });
+    res.set('Cache-Control', 'public, max-age=30');
+    res.json({ evento });
+  } catch (e) { return errorPagina(res, e); }
+});
+
+/* El contrato del puente: lo copia el frontend (src/lib/puentePagina.js) y una
+   prueba de instantánea compara las dos copias. */
+router.get('/pagina-html/contrato', (_req, res) => {
+  res.set('Cache-Control', 'public, max-age=300');
+  res.json({ version: VERSION_PUENTE, acciones: ACCIONES, destinos: DESTINOS, eventos_host: EVENTOS_HOST, secciones: SECCIONES });
+});
+
+/* El BORRADOR, sólo con el enlace firmado (lib/vistaPreviaPagina.js): 30 min,
+   atado al hash del borrador. Funciona aunque el evento esté en borrador. */
+router.get('/pagina-html/borrador/:token', vistaBorradorLimiter, async (req, res) => {
+  res.set(CABECERAS_BORRADOR);
+  if (!seAbreComoIframe(req)) {
+    return res.redirect(302, `${baseFrontend()}/vista-previa/${encodeURIComponent(req.params.token)}`);
+  }
+  try {
+    const b = await paginaHtmlServicio.borradorPorToken(req.params.token);
+    const evento = await datosPagina(b.evento.id, { barrera: false });
+    cabecerasPagina(res, ALLOWED_ORIGINS);
+    res.set(CABECERAS_BORRADOR);
+    res.send(inyectarPuente(b.html, evento || {}, { vista_previa: true }));
+  } catch (e) { return errorPagina(res, e); }
+});
+
+router.get('/pagina-html/borrador/:token/datos', vistaBorradorLimiter, async (req, res) => {
+  res.set(CABECERAS_BORRADOR);
+  try {
+    const b = await paginaHtmlServicio.borradorPorToken(req.params.token);
+    const evento = await datosPagina(b.evento.id, { barrera: false });
+    res.json({
+      evento_id: b.evento.id, slug: b.evento.slug, titulo: b.evento.titulo,
+      pagina: b.pagina, expira_en: b.expira_en, evento,
+    });
+  } catch (e) { return errorPagina(res, e); }
 });
 
 /* La vista previa del editor: pinta el HTML que todavía no se ha guardado,
-   que le llega por `postMessage` desde el panel. */
-router.get('/pagina-html/vista', (_req, res) => {
-  const origenes = ALLOWED_ORIGINS;
-  cabecerasPagina(res, origenes);
+   que le llega por `postMessage` desde el panel. También sólo como iframe. */
+router.get('/pagina-html/vista', (req, res) => {
+  if (!seAbreComoIframe(req)) return res.redirect(302, baseFrontend());
+  cabecerasPagina(res, ALLOWED_ORIGINS);
   res.setHeader('Cache-Control', 'public, max-age=300');
-  res.send(documentoVistaPrevia(origenes));
+  res.send(documentoVistaPrevia(ALLOWED_ORIGINS));
 });
 
 /* Carga pública (solo lectura) de un torneo: equipos + partidos sin datos
