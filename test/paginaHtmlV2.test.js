@@ -10,6 +10,7 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const {
   puente, inyectarPuente, cabecerasPagina, revisarHtml, DESTINOS, ACCIONES, MAX_HTML, MAX_HTML_BYTES,
+  documentoVistaPrevia, inyectar, jsonSeguro, codigoEnScript,
 } = require('../lib/paginaHtml.js');
 
 /* Un navegador de juguete: window con padre, document con un oyente de clic. */
@@ -93,15 +94,82 @@ test('una página v1 (data-gestek + data-boleta, GESTEK.registrar) sigue funcion
   assert.equal(msgs[4].boleta, 'b9');
 });
 
-test('los enlaces: #ancla hace scroll en el host, https abre pestaña, el resto se ignora', () => {
+test('los enlaces: #ancla hace scroll en el host, https lo abre el HOST (externo), el resto se ignora', () => {
   const n = navegador();
   n.enviados.length = 0;
   assert.equal(n.clic(atributos({ href: '#boletas' })), true);
   assert.deepEqual(n.enviados[0].m, { gestek: true, v: 2, accion: 'ir', y: 350 });
-  assert.equal(n.clic(atributos({ href: 'https://ejemplo.com' })), true);
-  assert.deepEqual(n.enviados[1].abierto, ['https://ejemplo.com', '_blank', 'noopener']);
+  assert.equal(n.clic(atributos({ href: 'https://ejemplo.com/x?y=1' })), true);
+  assert.deepEqual(n.enviados[1].m, { gestek: true, v: 2, accion: 'externo', url: 'https://ejemplo.com/x?y=1' });
+  assert.ok(!n.enviados.some(x => x.abierto), 'la página ya no abre ventanas ella misma');
   assert.equal(n.clic(atributos({ href: 'javascript:alert(1)' })), true);
   assert.equal(n.enviados.length, 2);
+});
+
+test('GESTEK.externo: sólo http(s) de hasta 2048 caracteres', () => {
+  const n = navegador();
+  n.enviados.length = 0;
+  n.G.externo('http://a.co');
+  n.G.externo('javascript:alert(1)');
+  n.G.externo('data:text/html,hola');
+  n.G.externo(`https://a.co/${'x'.repeat(2048)}`);
+  n.G.externo('https://a.co/con espacio');
+  assert.deepEqual(n.enviados.map(x => x.m), [{ gestek: true, v: 2, accion: 'externo', url: 'http://a.co' }]);
+  assert.ok(ACCIONES.includes('externo'));
+  assert.ok(n.avisos.some(a => /externo/.test(a)));
+});
+
+/* Un DOM para medir la altura: el body con hijos que dicen dónde acaban. */
+function navegadorConAltura() {
+  const enviados = [];
+  const avisos = [];
+  const oyentes = {};
+  const hijos = [{ fondo: 600 }, { fondo: 1200 }];
+  const comoEl = (h) => ({ getBoundingClientRect: () => ({ top: 0, bottom: h.fondo }) });
+  const body = {
+    get children() { return hijos.map(comoEl); },
+    scrollHeight: 99999,
+    getBoundingClientRect: () => ({ top: 0, bottom: 99999 }),
+  };
+  const document = {
+    documentElement: { scrollHeight: 99999, style: { setProperty() {} } }, body,
+    addEventListener: () => {}, getElementById: () => null,
+  };
+  const parent = { postMessage: (m) => enviados.push(JSON.parse(JSON.stringify(m))) };
+  const window = {
+    document, scrollY: 0, parent,
+    addEventListener: (t, fn) => (oyentes[t] = oyentes[t] || []).push(fn),
+    console: { warn: (x) => avisos.push(x), error: () => {} },
+  };
+  window.GESTEK = { version: 2, evento: {}, contexto: {} };
+  vm.runInContext(`(${puente.toString()})()`, vm.createContext({ window, document, console: window.console, setTimeout: () => {}, Promise }));
+  const medir = () => { for (const fn of oyentes.load || []) fn(); };
+  const tocar = () => { for (const fn of oyentes.pointerdown || []) fn({}); };
+  const alturas = () => enviados.filter(m => m.accion === 'altura').map(m => m.alto);
+  return { hijos, medir, tocar, alturas, avisos };
+}
+
+test('la altura mide el contenido (no el viewport) y vuelve a encoger', () => {
+  const n = navegadorConAltura();
+  n.medir();
+  assert.deepEqual(n.alturas(), [1200], 'el borde inferior del último hijo, no scrollHeight (99999)');
+  n.hijos[1].fondo = 1800; n.medir();          // se abre un <details>
+  n.hijos[1].fondo = 1200; n.medir();          // y se cierra
+  assert.deepEqual(n.alturas(), [1200, 1800, 1200]);
+});
+
+test('crecimiento desbocado (100vh): tras 5 saltos de más de 500 px sin tocar nada se congela y avisa', () => {
+  const n = navegadorConAltura();
+  n.medir();
+  for (let i = 1; i <= 8; i++) { n.hijos[1].fondo += 2000; n.medir(); }
+  assert.deepEqual(n.alturas(), [1200, 3200, 5200, 7200, 9200], 'el quinto salto ya no se manda');
+  assert.ok(n.avisos.some(a => /crece sin parar/.test(a)), JSON.stringify(n.avisos));
+  n.hijos[1].fondo = 1500;
+  n.tocar();                                   // el visitante interactúa: se reactiva
+  assert.equal(n.alturas().at(-1), 1500);
+  /* Crecimientos normales (imágenes que cargan) no la congelan. */
+  for (let i = 0; i < 10; i++) { n.hijos[1].fondo += 120; n.medir(); }
+  assert.equal(n.alturas().at(-1), 2700);
 });
 
 test('el host manda contexto, datos y registrado; sólo se escucha al padre', () => {
@@ -130,6 +198,18 @@ test('fuera de un iframe el puente no manda nada y lo dice en la consola', () =>
   assert.ok(n.avisos.some(a => /GESTEK/.test(a)));
 });
 
+test('la inyección va tras <head …>, no tras <header>; sin head, tras <html>; sin nada, al principio', () => {
+  const marca = (doc) => doc.indexOf('<script>window.GESTEK=');
+  const a = inyectarPuente('<!doctype html><html><head lang="es"><title>x</title></head><body></body></html>', {});
+  assert.ok(marca(a) === a.indexOf('<head lang="es">') + '<head lang="es">'.length);
+  const b = inyectarPuente('<html lang="es"><body><header>arriba</header></body></html>', {});
+  assert.ok(marca(b) === b.indexOf('<html lang="es">') + '<html lang="es">'.length, 'no se mete en <header>');
+  const c = inyectarPuente('<p>suelto</p><header>x</header>', {});
+  assert.equal(marca(c), 0);
+  const d = inyectarPuente('<html><header></header><head></head></html>', {});
+  assert.ok(marca(d) > d.indexOf('<head>'), 'la primera <head> de verdad, no <header>');
+});
+
 test('la inyección lleva version 2, evento y contexto con valores por defecto', () => {
   const doc = inyectarPuente('<html><head></head><body></body></html>', { titulo: 'T' }, { vista_previa: true });
   const m = /window\.GESTEK=(\{.*?\});\(function puente/.exec(doc);
@@ -144,7 +224,10 @@ test('CSP: sandbox sin same-origin ni top-navigation, y form-action none', () =>
   const h = {};
   cabecerasPagina({ removeHeader: () => {}, setHeader: (k, v) => { h[k] = v; } }, ['https://gestek.co']);
   const csp = h['Content-Security-Policy'];
-  assert.match(csp, /^sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox;/);
+  assert.match(csp, /^sandbox allow-scripts allow-popups;/);
+  assert.doesNotMatch(csp, /allow-forms|escape-sandbox/);
+  assert.match(csp, /connect-src 'none'/);
+  assert.match(csp, /default-src 'none'/);
   assert.doesNotMatch(csp, /allow-same-origin/);
   assert.doesNotMatch(csp, /allow-top-navigation/);
   assert.match(csp, /form-action 'none'/);
@@ -169,6 +252,57 @@ const DATOS = {
   ],
   agenda: [{ id: 's1' }],
 };
+/* ── La vista previa del editor ─────────────────────────────────────────── */
+
+/* El documento servido, ejecutado: el script de la vista previa corre en un
+   `vm` (lo que haría el navegador), recibe un `pintar` y lo que escribe con
+   document.write tiene que ser un HTML cuyo único script en línea del puente
+   también se pueda ejecutar. */
+test('vista previa: el único </script del documento es el de cierre y el script corre', () => {
+  const doc = documentoVistaPrevia(['https://gestek.co']);
+  const cierres = [...doc.matchAll(/<\/script/gi)];
+  assert.equal(cierres.length, 1, 'un </script dentro del código cerraba el script a la mitad');
+  assert.equal(cierres[0].index, doc.lastIndexOf('</script></body></html>'));
+  assert.doesNotMatch(doc, /<!--/);
+  const codigo = doc.slice(doc.indexOf('<script>') + '<script>'.length, cierres[0].index);
+
+  let oyente = null;
+  const escrito = [];
+  const mensajes = [];
+  const window = {
+    addEventListener: (t, fn) => { if (t === 'message') oyente = fn; },
+    parent: { postMessage: (m) => mensajes.push(m) },
+  };
+  const document = { open() {}, write: (x) => escrito.push(x), close() {} };
+  vm.runInContext(codigo, vm.createContext({ window, document }));
+  assert.deepEqual(JSON.parse(JSON.stringify(mensajes[0])), { gestek: true, v: 2, accion: 'lista' });
+
+  const html = '<!doctype html><html><head><title>a </script> b</title></head><body><p>hola</p></body></html>';
+  oyente({ origin: 'https://malo.co', data: { gestek: 'pintar', html, datos: {} } });
+  assert.equal(escrito.length, 0, 'de otro origen no se pinta');
+  oyente({ origin: 'https://gestek.co', data: { gestek: 'pintar', html, datos: { titulo: '</script><script>alert(1)</script>' } } });
+  assert.equal(escrito.length, 1);
+  const pintado = escrito[0];
+  const ini = pintado.indexOf('<script>window.GESTEK=');
+  assert.ok(ini > pintado.indexOf('<head>'));
+  const fin = pintado.indexOf('</script>', ini);
+  const inyectado = pintado.slice(ini + '<script>'.length, fin);
+  assert.ok(inyectado.includes('function puente'), 'el puente entero va antes del primer </script>');
+  assert.doesNotMatch(inyectado, /<\//);
+  new vm.Script(inyectado);   // y es JavaScript válido
+  const g = /window\.GESTEK=(\{.*?\});\(function puente/.exec(inyectado);
+  const global = JSON.parse(g[1]);
+  assert.equal(global.contexto.vista_previa, true);
+  assert.equal(global.evento.titulo, '</script><script>alert(1)</script>');
+});
+
+test('codigoEnScript no cambia el código que se incrusta (no lleva </ ni <!--)', () => {
+  for (const f of [puente, inyectar, jsonSeguro, codigoEnScript]) {
+    assert.equal(codigoEnScript(f.toString()), f.toString(), `${f.name} lleva </ o <!--: se rompería al incrustarlo`);
+  }
+  assert.equal(codigoEnScript("x='</script>'"), "x='<\\/script>'");
+});
+
 const BASE = (cuerpo, head = '<meta name="viewport" content="width=device-width">') =>
   `<!doctype html><html><head>${head}</head><body>${cuerpo}</body></html>`;
 
@@ -203,7 +337,7 @@ test('revisarHtml: más de 400 KB con menos de 300.000 caracteres también se re
 
 test('revisarHtml: avisos que no impiden guardar', () => {
   const r = revisarHtml(BASE(`
-    <div style="min-height:100vh">hola</div>
+    <div style="max-height:100vh">hola</div>
     <button data-gestek="registrar" data-boleta="inexistente">x</button>
     <a data-gestek="tienda">x</a>
     <button data-gestek="inscribir" data-sesion="nope">x</button>
@@ -249,4 +383,97 @@ test('revisarHtml: una página que pinta las boletas desde GESTEK.evento no tien
   assert.equal(r.ok, true, JSON.stringify(r.errores));
   assert.deepEqual(r.resumen.boletas_sin_boton, []);
   assert.ok(!r.avisos.some(a => /100vh|viewport|nadie podría/.test(a)), JSON.stringify(r.avisos));
+});
+
+test('revisarHtml: 100vh en height/min-height o h-screen es ERROR; var(--gestek-vh) no', () => {
+  const malos = [
+    '<style>body{min-height:100vh}</style>',
+    '<style>main { height: 100vh; }</style>',
+    '<div style="min-height: calc(100vh - 80px)">x</div>',
+    '<div style="height:100dvh">x</div>',
+    '<main class="min-h-screen flex">x</main>',
+    '<div class="h-screen">x</div>',
+    '<script>document.body.style.minHeight = "100vh"</script>',
+  ];
+  for (const m of malos) {
+    const r = revisarHtml(BASE(`${m}<button data-gestek="registrar">x</button>`), DATOS);
+    assert.equal(r.ok, false, m);
+    assert.ok(r.errores.some(e => /100vh/.test(e) && /--gestek-vh/.test(e)), `${m}: ${JSON.stringify(r.errores)}`);
+  }
+  const buenos = [
+    '<style>.hero{min-height:var(--gestek-vh)}</style>',
+    '<style>.hero{min-height:calc(var(--gestek-vh) * .8)}</style>',
+    '<style>.hero{min-height:60vh}</style>',
+    '<div class="max-h-screen">x</div>',
+  ];
+  for (const b of buenos) assert.equal(revisarHtml(BASE(`${b}<button data-gestek="registrar">x</button>`), DATOS).ok, true, b);
+});
+
+test('revisarHtml: data-sesion dentro de una cadena JS no es un botón (sin «(sin id)»)', () => {
+  const r = revisarHtml(BASE(`<div id="agenda"></div><script>
+    document.getElementById('agenda').innerHTML = ses.map(function (s) {
+      return '<button data-gestek="inscribir" data-sesion="' + esc(s.id) + '">Inscribirme</button>';
+    }).join('');
+    GESTEK.registrar('b1');
+  </script>`), DATOS);
+  assert.ok(!r.avisos.some(a => /sin id/.test(a)), JSON.stringify(r.avisos));
+  assert.ok(!r.resumen.botones.some(b => b.tipo === 'inscribir'));
+  const { PLANTILLA } = require('../lib/contratoPagina.js');
+  const p = revisarHtml(PLANTILLA, DATOS);
+  assert.deepEqual(p.avisos, [], 'la plantilla oficial no da avisos');
+});
+
+test('revisarHtml: avisa de innerHTML con descripcion/bio sin escapar', () => {
+  const crudo = revisarHtml(BASE(`<div id="x"></div><script>
+    document.getElementById('x').innerHTML = GESTEK.evento.expositores.map(function (e) { return '<p>' + e.descripcion + '</p>'; }).join('');
+    GESTEK.registrar('b1');
+  </script>`), DATOS);
+  assert.ok(crudo.avisos.some(a => /innerHTML sin escapar/.test(a) && /descripcion/.test(a)), JSON.stringify(crudo.avisos));
+  const bio = revisarHtml(BASE('<script>el.insertAdjacentHTML("beforeend", "<p>" + p.bio_corta + "</p>"); GESTEK.registrar("b1")</script>'), DATOS);
+  assert.ok(bio.avisos.some(a => /bio_corta/.test(a)));
+  const escapado = revisarHtml(BASE(`<script>
+    el.innerHTML = lista.map(function (e) { return '<p>' + esc(e.descripcion || '') + '</p>'; }).join('');
+    otro.textContent = e.bio_corta; GESTEK.registrar('b1');
+  </script>`), DATOS);
+  assert.ok(!escapado.avisos.some(a => /innerHTML/.test(a)), JSON.stringify(escapado.avisos));
+});
+
+test('revisarHtml: scripts de CDN fuera de la lista blanca avisan; los permitidos no', () => {
+  const r = revisarHtml(BASE('<script src="https://cdn.tailwindcss.com"></script><script src="https://unpkg.com/alpinejs@3"></script><script src="https://evil.example/x.js"></script><button data-gestek="registrar">x</button>'), DATOS);
+  assert.ok(r.avisos.some(a => /no permitidos/.test(a) && /evil\.example/.test(a)), JSON.stringify(r.avisos));
+  assert.ok(!r.avisos.some(a => /unpkg/.test(a) && /no permitidos \(unpkg/.test(a)));
+});
+
+/* ── H1: tiempo lineal ── */
+test('revisarHtml es lineal: 300.000 caracteres de «<meta » en menos de 500 ms', () => {
+  const html = '<meta '.repeat(MAX_HTML / 6);
+  assert.equal(html.length, MAX_HTML);
+  const t = process.hrtime.bigint();
+  const r = revisarHtml(html, DATOS);
+  const ms = Number(process.hrtime.bigint() - t) / 1e6;
+  assert.ok(ms < 500, `tardó ${ms.toFixed(0)} ms`);
+  assert.equal(typeof r.ok, 'boolean');
+});
+
+test('revisarHtml es lineal también con otros patrones patológicos', () => {
+  const patrones = ['<a data-gestek="', '<div style="', 'url(http://', 'height:', '.innerHTML=', 'GESTEK.registrar("',
+    '<script', '</script ', 'data:image/png;base64,', 'fetch', '<a b="x c="', '<aaaaaaaa', '<a-a-a-a-', '<input name="'];
+  for (const p of patrones) {
+    const html = p.repeat(Math.floor(MAX_HTML / p.length));
+    const t = process.hrtime.bigint();
+    revisarHtml(html, DATOS);
+    const ms = Number(process.hrtime.bigint() - t) / 1e6;
+    assert.ok(ms < 500, `«${p}» tardó ${ms.toFixed(0)} ms`);
+  }
+});
+
+test('revisarHtml corta por tamaño ANTES de analizar (5 MB en unos ms)', () => {
+  const html = '<meta '.repeat(1000000);
+  const t = process.hrtime.bigint();
+  const r = revisarHtml(html, DATOS);
+  const ms = Number(process.hrtime.bigint() - t) / 1e6;
+  assert.equal(r.ok, false);
+  assert.ok(r.errores.some(e => /caracteres/.test(e)));
+  assert.deepEqual(r.resumen.botones, []);
+  assert.ok(ms < 200, `tardó ${ms.toFixed(0)} ms`);
 });

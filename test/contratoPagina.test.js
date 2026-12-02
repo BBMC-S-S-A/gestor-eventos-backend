@@ -39,3 +39,19 @@ test('la plantilla pinta desde GESTEK.evento, repinta con datos y usa lista de e
   assert.match(PLANTILLA, /id="boletas"/);
   assert.doesNotMatch(PLANTILLA, /100vh|position:\s*fixed/);
 });
+
+test('el contrato explica externo, los CDN permitidos, que no hay fetch y la regla de textContent', () => {
+  const { CDN_PERMITIDOS } = require('../lib/paginaHtml.js');
+  assert.match(CONTRATO_V2, /GESTEK\.externo\(url\)/);
+  assert.match(CONTRATO_V2, /noopener,noreferrer/);
+  for (const c of CDN_PERMITIDOS) assert.ok(CONTRATO_V2.includes(c.replace('https://', '')), `falta el CDN ${c}`);
+  assert.match(CONTRATO_V2, /connect-src 'none'/);
+  assert.match(CONTRATO_V2, /No hay `fetch`/);
+  assert.match(CONTRATO_V2, /`textContent` o ESCAPADO/);
+  assert.match(CONTRATO_V2, /se RECHAZA/);
+  const { promptPagina } = require('../lib/promptPagina.js');
+  const { prompt } = promptPagina({ evento: { titulo: 'X' } });
+  assert.match(prompt, /PENDIENTE/);
+  assert.match(prompt, /textContent/);
+  assert.match(prompt, /CDN permitidos/);
+});
