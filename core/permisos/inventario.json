@@ -1,7 +1,7 @@
 {
   "pendientes_maximo": 0,
-  "censado_el": "2026-10-27",
-  "total": 378,
+  "censado_el": "2026-12-02",
+  "total": 385,
   "rutas": {
     "GET /": {
       "estado": "publica",
@@ -102,6 +102,10 @@
     "GET /categorias/": {
       "estado": "publica",
       "motivo": "Catálogo de categorías: lo lee la página pública del evento sin sesión."
+    },
+    "POST /publico/cotizacion": {
+      "estado": "publica",
+      "motivo": "Formulario público de contacto comercial: quien cotiza aún no tiene cuenta."
     },
     "GET /eventos/publicos/expositor/:codigo/panel": {
       "estado": "publica",
@@ -259,6 +263,14 @@
       "estado": "publica",
       "motivo": "Página pública del evento: se abre sin cuenta; lo que toca datos de una persona va por el código de su boleta."
     },
+    "GET /eventos/publicos/slug/:slug/pagina-html/:pagina": {
+      "estado": "publica",
+      "motivo": "Página pública del evento: se abre sin cuenta; lo que toca datos de una persona va por el código de su boleta."
+    },
+    "GET /eventos/publicos/pagina-html/vista": {
+      "estado": "publica",
+      "motivo": "Página pública del evento: se abre sin cuenta; lo que toca datos de una persona va por el código de su boleta."
+    },
     "GET /eventos/publicos/slug/:slug/torneos": {
       "estado": "publica",
       "motivo": "Página pública del evento: se abre sin cuenta; lo que toca datos de una persona va por el código de su boleta."
@@ -288,6 +300,10 @@
       "motivo": "Página pública del evento: se abre sin cuenta; lo que toca datos de una persona va por el código de su boleta."
     },
     "GET /eventos/publicos/slug/:slug/rueda": {
+      "estado": "publica",
+      "motivo": "Página pública del evento: se abre sin cuenta; lo que toca datos de una persona va por el código de su boleta."
+    },
+    "GET /eventos/publicos/slug/:slug/invitaciones": {
       "estado": "publica",
       "motivo": "Página pública del evento: se abre sin cuenta; lo que toca datos de una persona va por el código de su boleta."
     },
@@ -893,6 +909,18 @@
         "gestionar_tickets"
       ]
     },
+    "GET /eventos/:eventoId/tickets/:ticketId/acceso": {
+      "estado": "exige",
+      "acciones": [
+        "gestionar_tickets"
+      ]
+    },
+    "PUT /eventos/:eventoId/tickets/:ticketId/acceso": {
+      "estado": "exige",
+      "acciones": [
+        "gestionar_tickets"
+      ]
+    },
     "PATCH /eventos/:eventoId/tickets/:ticketId": {
       "estado": "exige",
       "acciones": [
@@ -1431,7 +1459,7 @@
     },
     "GET /eventos/:eventoId/auditoria": {
       "estado": "sesion",
-      "motivo": "El registro de quién tocó qué lo ve sólo el dueño del evento."
+      "motivo": "El registro lo pueden leer el dueño del evento y soporte."
     },
     "GET /eventos/:eventoId/analytics": {
       "estado": "exige",
@@ -1844,11 +1872,11 @@
     },
     "GET /eventos/": {
       "estado": "sesion",
-      "motivo": "Los eventos propios y aquellos donde la persona es miembro del equipo. Es «lo mío», no un permiso sobre un evento ajeno: la consulta ya filtra por owner_id o por pertenencia."
+      "motivo": "Lista propia y de equipos activos. Soporte puede listar todos los eventos."
     },
     "GET /eventos/:id": {
       "estado": "sesion",
-      "motivo": "Lee un evento del panel: el dueño siempre, y un miembro activo del equipo. Se comprueba dentro contra owner_id y event_members."
+      "motivo": "Lee un evento del panel para su dueño, soporte o un miembro activo del equipo."
     },
     "POST /eventos/": {
       "estado": "sesion",
@@ -1896,6 +1924,12 @@
       "estado": "exige",
       "acciones": [
         "gestionar_padron",
+        "editar_evento"
+      ]
+    },
+    "GET /eventos/:id/pagina/prompt": {
+      "estado": "exige",
+      "acciones": [
         "editar_evento"
       ]
     },
