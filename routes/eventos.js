@@ -17,6 +17,7 @@ const { dispatch } = require('../lib/webhooks.js');
 const { assertPermiso } = require('../lib/acceso.js');
 const { ofrecerCupoAlSiguiente } = require('../lib/waitlistOferta.js');
 const { conSitio, listaConSitio, partirSitio } = require('../lib/eventoSitio.js');
+const { sanearCaso } = require('../lib/casoExito.js');
 const { hashDocumento, columnasSinPregunta, clave: clavePadron, ALIAS_DOCUMENTO, extraerDocumento,
   limpiarMapeo, mapeoSugerido, filasSinCruce } = require('../lib/padronPrevio.js');
 const { exige, sesion, permisosDeMiembro, SELECT_PERMISOS } = require('../core/permisos');
@@ -198,6 +199,7 @@ router.get('/:id', sesion('Lee un evento del panel para su dueño, soporte o un 
   if (soyOwner || esSoporte) {
     return res.json({
       evento: conSitio(conTodo), soyOwner, permisos: ['*'],
+      ...(esSoporte ? { es_soporte: true } : {}),
       ...(esSoporte && !soyOwner ? { mi_rol: 'Soporte' } : {}),
     });
   }
@@ -652,6 +654,27 @@ router.put('/:id/formulario', sesion('Editar el evento: lo comprueba puedeEditar
 
   auditar(req, req.params.id, 'evento.formulario.editar', { entidad: 'evento', entidadId: req.params.id, detalle: { total_campos: r.campos.length } });
   res.json({ campos: r.campos });
+});
+
+/* PUT /eventos/:id/caso-exito — la vitrina pública del evento terminado.
+   Sólo soporte de GESTEK: decide qué se publica de un cliente. Se mezcla
+   únicamente la clave `caso_exito` de page_json, sin tocar el resto. */
+router.put('/:id/caso-exito', sesion('Sólo soporte de GESTEK publica un caso de éxito (esSoporteDeEventos).'), async (req, res) => {
+  if (!esSoporteDeEventos(req.user.id)) return res.status(403).json({ error: 'No autorizado.' });
+
+  const { data: actual, error: errLeer } = await supabase
+    .from('eventos').select('id, page_json').eq('id', req.params.id).is('deleted_at', null).maybeSingle();
+  if (errLeer) return res.status(500).json({ error: errLeer.message });
+  if (!actual) return res.status(404).json({ error: 'Evento no encontrado.' });
+
+  const caso = sanearCaso(req.body);
+  const base = actual.page_json && typeof actual.page_json === 'object' && !Array.isArray(actual.page_json) ? actual.page_json : {};
+  const { error } = await supabase
+    .from('eventos').update({ page_json: { ...base, caso_exito: caso } }).eq('id', req.params.id);
+  if (error) return res.status(500).json({ error: error.message });
+
+  auditar(req, req.params.id, 'evento.caso_exito', { entidad: 'evento', entidadId: req.params.id, detalle: { publicado: caso.publicado } });
+  res.json({ caso_exito: caso });
 });
 
 /* DELETE /eventos/:id — soft delete */
