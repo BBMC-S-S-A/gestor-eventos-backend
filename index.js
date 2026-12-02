@@ -190,6 +190,8 @@ app.use('/',                 require('./routes/conexiones.js'));
    porque al estar montados en '/' interceptan TODA petición (incluida
    /eventos/publicos y /categorias) y devolverían 401 sin token. */
 app.use('/categorias',       require('./routes/categorias.js'));
+/* Solicitud de reunión del asistente «Cotiza tu evento» (público). */
+app.use('/',                 require('./routes/cotizacion.js'));
 /* Panel del expositor (público, auth por código de su boleta-Stand). Antes de
    eventos.publicos para que /expositor/:codigo/* tenga prioridad. */
 app.use('/eventos/publicos/expositor', require('./routes/expositor.js'));
