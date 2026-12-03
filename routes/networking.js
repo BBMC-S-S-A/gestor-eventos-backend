@@ -1502,6 +1502,18 @@ router.delete('/:eventoId/networking/horarios/:id', exige(PERMS_EXPOSITORES), as
   const { eventoId, id } = req.params;
   try {
     await assertOwner(eventoId, req.user.id);
+
+    /* `assertOwner` dice que esta persona manda en ESTE evento, no que el
+       horario sea de este evento. Sin esta comprobación, quien organizara un
+       evento cualquiera podía borrar franjas de la rueda de otro pasando su
+       id, que es público en la parrilla de la landing (D-05). Se contesta 404
+       igual que si no existiera: no se confirma que el id sea de otro evento. */
+    const horario = await horarioDelEvento(id, eventoId);
+    if (horario?.error) {
+      console.error(`[networking] no se pudo comprobar el horario antes de borrarlo: ${horario.error}`);
+      return res.status(500).json({ error: 'No se pudo comprobar el horario. Inténtalo de nuevo.' });
+    }
+    if (!horario) return res.status(404).json({ error: 'Horario no encontrado.' });
     /* El error SE MIRA, y aquí más que en ningún sitio: si esta consulta
        falla y no se comprueba, `cita` viene vacía, la casilla parece libre y
        el horario se borra CON su cita dentro. En cascada se lleva por delante
@@ -1524,7 +1536,10 @@ router.delete('/:eventoId/networking/horarios/:id', exige(PERMS_EXPOSITORES), as
           : 'Ese horario ya tiene una cita confirmada. Cancélala primero.',
       });
     }
-    const { error } = await supabase.from('networking_horarios').delete().eq('id', id);
+    /* Atado también a la mesa comprobada: si el horario cambiara de mesa
+       entre la comprobación y el borrado, no se toca nada. */
+    const { error } = await supabase.from('networking_horarios').delete()
+      .eq('id', id).eq('expositor_id', horario.expositor_id);
     if (error) return res.status(500).json({ error: error.message });
     res.json({ ok: true });
   } catch (e) {
@@ -1653,6 +1668,7 @@ router.patch('/:eventoId/networking/horarios/:id', exige(PERMS_EXPOSITORES), asy
         bloqueo_motivo: bloquear ? limpiarMotivo(req.body.motivo) : null,
       })
       .eq('id', id)
+      .eq('expositor_id', horario.expositor_id)
       .select('id, bloqueado, bloqueo_motivo')
       .maybeSingle();
     if (error) {
