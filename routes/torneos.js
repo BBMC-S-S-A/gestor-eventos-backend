@@ -8,6 +8,7 @@ const {
   validarCriterios, validarRondas, crearBaseCalificacion, poblarPrimeraRonda,
   /* Los permisos del torneo vienen de ahi y no se redefinen aqui: estaban en
      los dos archivos y se separaron en cuanto uno cambio. */
+  lecturaDelPanel,
   PERMS_TORNEO_CONFIG,
 } = require('./torneoJurado.js');
 const {
@@ -44,7 +45,7 @@ function assertGestionaTorneo(eventoId, userId) {
 
 /* GET /eventos/:eventoId/torneos — lista de torneos del evento (metadatos +
    cuántos equipos tiene cada uno, para el selector). */
-router.get('/:eventoId/torneos', sesion('Las llaves y la tabla son públicas en la página del evento; aquí sólo se leen con sesión para el panel.'), async (req, res) => {
+router.get('/:eventoId/torneos', sesion('Panel del evento: dueño o miembro activo (lecturaDelPanel); lo público va por /eventos/publicos.'), lecturaDelPanel, async (req, res) => {
   const { eventoId } = req.params;
   const { data: torneos, error } = await supabase
     .from('torneos').select('*').eq('evento_id', eventoId)
@@ -62,11 +63,20 @@ router.get('/:eventoId/torneos', sesion('Las llaves y la tabla son públicas en 
   res.json({ torneos: lista });
 });
 
+/* Columnas de `torneo_equipos` que ve cualquier miembro del evento (el jurado
+   incluido): las mismas que la llave pública, más el grupo y la posición.
+   Los datos de la persona de contacto —correo, usuario, boleta y las
+   respuestas del formulario— sólo salen a quien gestiona el torneo (D-03). */
+const COLUMNAS_EQUIPO_MIEMBRO = 'id, torneo_id, nombre, foto_url, posicion_bracket, grupo, created_at';
+const COLUMNAS_EQUIPO_GESTOR  = `${COLUMNAS_EQUIPO_MIEMBRO}, contacto_email, contacto_user_id, ticket_id, respuestas`;
+
 /* Carga completa de un torneo (equipos + partidos). Reutilizado por el GET
-   por-id y por el GET singular retrocompatible. */
-async function cargarTorneo(torneo) {
+   por-id y por el GET singular retrocompatible. `gestiona` decide si los
+   equipos traen sus datos de contacto. */
+async function cargarTorneo(torneo, { gestiona = false } = {}) {
   const { data: equipos, error: eEquipos } = await supabase
-    .from('torneo_equipos').select('*').eq('torneo_id', torneo.id).order('created_at', { ascending: true });
+    .from('torneo_equipos').select(gestiona ? COLUMNAS_EQUIPO_GESTOR : COLUMNAS_EQUIPO_MIEMBRO)
+    .eq('torneo_id', torneo.id).order('created_at', { ascending: true });
   const { data: partidos, error: ePartidos } = await supabase
     .from('torneo_partidos').select('*').eq('torneo_id', torneo.id).order('ronda', { ascending: true }).order('orden', { ascending: true });
   /* Un torneo sin equipos y un torneo que no se pudo leer se ven idénticos en
@@ -78,12 +88,12 @@ async function cargarTorneo(torneo) {
 }
 
 /* GET /eventos/:eventoId/torneos/:torneoId — un torneo con equipos y partidos. */
-router.get('/:eventoId/torneos/:torneoId', sesion('Las llaves y la tabla son públicas en la página del evento; aquí sólo se leen con sesión para el panel.'), async (req, res) => {
+router.get('/:eventoId/torneos/:torneoId', sesion('Panel del evento: dueño o miembro activo (lecturaDelPanel); lo público va por /eventos/publicos.'), lecturaDelPanel, async (req, res) => {
   const { eventoId, torneoId } = req.params;
   const { data: torneo } = await supabase
     .from('torneos').select('*').eq('id', torneoId).eq('evento_id', eventoId).maybeSingle();
   if (!torneo) return res.status(404).json({ error: 'Torneo no encontrado.' });
-  res.json(await cargarTorneo(torneo));
+  res.json(await cargarTorneo(torneo, { gestiona: req.gestionaTorneo === true }));
 });
 
 /* ────────────── #48 · Categorías anidadas ──────────────
@@ -243,7 +253,8 @@ router.get('/:eventoId/torneo', exige(PERMS_TORNEO_CONFIG), async (req, res) => 
     .order('orden', { ascending: true }).order('created_at', { ascending: true })
     .limit(1).maybeSingle();
   if (!torneo) return res.json({ torneo: null, torneos: [] });
-  res.json(await cargarTorneo(torneo));
+  /* `exige(PERMS_TORNEO_CONFIG)` ya dejó pasar sólo a quien gestiona. */
+  res.json(await cargarTorneo(torneo, { gestiona: true }));
 });
 
 /* POST /eventos/:eventoId/torneo — crear UN torneo (se pueden crear varios).
@@ -847,10 +858,14 @@ async function notificarHorarioPartido(partido) {
 /* GET /eventos/:eventoId/torneo/:torneoId/posiciones — tabla de posiciones.
    Para formato liga: una sola tabla. Para grupos_eliminacion en fase
    'grupos': una tabla POR GRUPO. */
-router.get('/:eventoId/torneo/:torneoId/posiciones', sesion('Las llaves y la tabla son públicas en la página del evento; aquí sólo se leen con sesión para el panel.'), async (req, res) => {
-  const { torneoId } = req.params;
+router.get('/:eventoId/torneo/:torneoId/posiciones', sesion('Panel del evento: dueño o miembro activo (lecturaDelPanel); lo público va por /eventos/publicos.'), lecturaDelPanel, async (req, res) => {
+  const { eventoId, torneoId } = req.params;
 
-  const { data: torneo } = await supabase.from('torneos').select('formato, fase_actual').eq('id', torneoId).maybeSingle();
+  /* Atado al evento: sin esto, un miembro de un evento leía la tabla de un
+     torneo de otro pasando su id. */
+  const { data: torneo } = await supabase.from('torneos').select('formato, fase_actual')
+    .eq('id', torneoId).eq('evento_id', eventoId).maybeSingle();
+  if (!torneo) return res.status(404).json({ error: 'Torneo no encontrado.' });
   const { data: equipos } = await supabase.from('torneo_equipos').select('id, nombre, foto_url, grupo').eq('torneo_id', torneoId);
   const { data: partidos } = await supabase.from('torneo_partidos').select('*').eq('torneo_id', torneoId).eq('estado', 'jugado');
 
