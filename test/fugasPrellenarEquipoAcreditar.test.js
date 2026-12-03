@@ -295,3 +295,63 @@ test('B3: probar códigos en /acreditar se corta', async () => {
   assert.deepEqual(estados.slice(0, 30), Array(30).fill(404));
   assert.equal(estados[30], 429);
 });
+
+/* ── B2b: la ficha del equipo (`equipo.respuestas`) ───────────────────────── */
+
+const CAMPOS_FICHA = [
+  { id: 'tq-doc', etiqueta: 'Documento del capitán', tipo: 'documento', torneo_id: 'tor-1', obligatorio: true },
+  { id: 'tq-ciudad', etiqueta: 'Ciudad', tipo: 'texto', torneo_id: 'tor-1' },
+];
+function montarFicha(respuestas) {
+  const escrituras = [];
+  TABLAS = {
+    tickets: { data: { id: 't9', evento_id: 'ev-f', estado: 'pagado', codigo: 'FICHA001', respuestas: {} }, error: null },
+    torneo_equipos: (q) => {
+      if (q.op === 'update') {
+        escrituras.push(q.valores);
+        return { data: { id: 'eq-9', nombre: 'Los de antes', respuestas: q.valores.respuestas || respuestas }, error: null };
+      }
+      return q.una
+        ? { data: { id: 'eq-9', torneo_id: 'tor-1', nombre: 'Los de antes', respuestas }, error: null }
+        : { data: [], error: null };
+    },
+    torneos: { data: { id: 'tor-1', nombre: 'Copa', estado: 'armando', evento_id: 'ev-f' }, error: null },
+    eventos: { data: { id: 'ev-f', slug: 'copa' }, error: null },
+    event_form_fields: { data: CAMPOS_FICHA, error: null },
+    torneo_partidos: { data: [], error: null },
+  };
+  return escrituras;
+}
+const ficha = (respuestas) => pedir('/eventos/publicos/equipo/FICHA001/ficha', { method: 'PUT', body: JSON.stringify({ respuestas }) });
+
+test('B2b: el panel del capitán tapa el documento de la ficha', async () => {
+  montarFicha({ 'tq-doc': '1098765432', 'tq-ciudad': 'Ibagué' });
+  const r = await pedir('/eventos/publicos/equipo/FICHA001/panel');
+  assert.equal(r.status, 200);
+  const cuerpo = await r.json();
+  assert.equal(cuerpo.equipo.respuestas['tq-ciudad'], 'Ibagué');
+  assert.notEqual(cuerpo.equipo.respuestas['tq-doc'], '1098765432');
+  assert.match(cuerpo.equipo.respuestas['tq-doc'], /^•+432$/);
+  assert.ok(!JSON.stringify(cuerpo).includes('1098765432'));
+});
+
+test('B2b: reenviar el documento tapado conserva el guardado y la respuesta sale tapada', async () => {
+  const escrituras = montarFicha({ 'tq-doc': '1098765432', 'tq-ciudad': 'Ibagué' });
+  const tapado = (await (await pedir('/eventos/publicos/equipo/FICHA001/panel')).json()).equipo.respuestas['tq-doc'];
+  const r = await ficha({ 'tq-doc': tapado, 'tq-ciudad': 'Honda' });
+  assert.equal(r.status, 200);
+  assert.equal(escrituras.length, 1);
+  assert.equal(escrituras[0].respuestas['tq-doc'], '1098765432', 'el documento real no se pisa con la máscara');
+  assert.equal(escrituras[0].respuestas['tq-ciudad'], 'Honda');
+  assert.ok(!JSON.stringify(await r.json()).includes('1098765432'));
+});
+
+test('B2b: un documento a medio tapar se rechaza y un documento nuevo se guarda', async () => {
+  const escrituras = montarFicha({ 'tq-doc': '1098765432' });
+  const mal = await ficha({ 'tq-doc': '••••12' });
+  assert.equal(mal.status, 400);
+  assert.equal(escrituras.length, 0);
+  const bien = await ficha({ 'tq-doc': '55443322' });
+  assert.equal(bien.status, 200);
+  assert.equal(escrituras[0].respuestas['tq-doc'], '55443322');
+});
