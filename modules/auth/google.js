@@ -169,7 +169,7 @@ async function perfilDeGoogle(accessToken, { fetchImpl = fetch } = {}) {
  * quien consiga que Google le emita un perfil con el correo de otra persona sin
  * verificar se lleva su cuenta entera.
  */
-async function resolverUsuario(perfil, { repo }) {
+async function resolverUsuario(perfil, { repo, perfiles = require('../perfiles') }) {
   const sub = String(perfil.sub || '');
   if (!sub) throw new Error('Google no devolvió el identificador de la cuenta.');
 
@@ -223,6 +223,10 @@ async function resolverUsuario(perfil, { repo }) {
     emailConfirmado: true,
   });
   await repo.enlazarIdentidad({ usuarioId: usuario.id, proveedor: 'google', proveedorId: sub, email: correo });
+  /* Su fila de `profiles` en la base `datos`, igual que en el registro con
+     contraseña (FL-05/L1). No lanza: si falla, entra igual y la red de
+     seguridad de `POST /eventos` la crea después. */
+  await perfiles.crearPerfilPropio(usuario);
   return { usuario, nuevo: true };
 }
 
