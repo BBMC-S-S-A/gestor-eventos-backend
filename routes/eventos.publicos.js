@@ -260,7 +260,7 @@ router.get('/casos', async (req, res) => {
         ciudad: casoExito.ciudadDe(evento),
         location_nombre: evento.location_nombre || null,
         categoria: evento.categoria?.nombre || null,
-        cifras: casoExito.cifrasDeTarjeta(metricas),
+        cifras: casoExito.cifrasDeTarjeta(metricas, caso.cifras),
       });
     }
     const pos = new Map(ids.map((id, i) => [id, i]));
