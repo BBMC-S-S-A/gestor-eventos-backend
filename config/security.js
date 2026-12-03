@@ -19,6 +19,7 @@
 const helmet    = require('helmet');
 const cors      = require('cors');
 const rateLimit = require('express-rate-limit');
+const { ipKeyGenerator } = rateLimit;
 const env       = require('./env');
 const { origenesFrontend } = require('../lib/frontend.js');
 
@@ -141,6 +142,49 @@ const webhookLimiter = rateLimit({
   standardHeaders: 'draft-7',
   legacyHeaders  : false,
   handler        : rateLimitHandler,
+});
+
+/* Limiter de las rutas que contestan sobre datos de otra persona (D-01).
+
+   `authLimiter` no sirve aquí: lleva `skipSuccessfulRequests`, y estas rutas
+   contestan «no encontrado» con un 200 (`{encontrado:false}`, `{invitado:false}`)
+   para no distinguir «no está» de «no hay padrón». Ese 200 no gastaba cupo, así
+   que probar cédulas o correos en serie salía gratis. Éste cuenta TODAS las
+   peticiones, aciertos incluidos.
+
+   La clave es IP + slug del evento: diez intentos por evento cada quince
+   minutos dan para que una persona se equivoque varias veces escribiendo su
+   documento, y no dan para recorrer un padrón. `ipKeyGenerator` agrupa las IPv6
+   por su /56: sin eso, cada dirección de un mismo equipo contaría aparte. */
+function crearEnumLimiter({ max = 10, ventanaMin = 15 } = {}) {
+  return rateLimit({
+    windowMs       : ventanaMin * 60 * 1000,
+    limit          : max,
+    standardHeaders: 'draft-7',
+    legacyHeaders  : false,
+    handler        : rateLimitHandler,
+    keyGenerator(req) {
+      /* Normalizado igual que lo deja `slugPublico` en la ruta: con una
+         intercalación PAD SPACE (MariaDB), `slug%20` encuentra el mismo evento
+         y sin el `trim` tendría su propio cupo de diez. */
+      const slug = String(req.params?.slug || '').trim().toLowerCase();
+      return `${ipKeyGenerator(req.ip || '')}|${slug}`;
+    },
+  });
+}
+const enumLimiter = crearEnumLimiter();
+
+/* `/ticket/:codigo` (D-08). Lo abre cada asistente en la puerta del evento, y
+   en un recinto cientos de personas salen por la MISMA IP: contar los aciertos
+   dejaría a la cola sin su boleta. Aquí un código que no existe responde 404,
+   así que sí basta con contar los fallos —lo que se tantea— y no los aciertos. */
+const ticketLimiter = rateLimit({
+  windowMs              : 15 * 60 * 1000,
+  limit                 : 30,
+  standardHeaders       : 'draft-7',
+  legacyHeaders         : false,
+  skipSuccessfulRequests: true,
+  handler               : rateLimitHandler,
 });
 
 /* Limiter global para toda la API */
@@ -277,6 +321,6 @@ function applySecurity(app) {
 }
 
 module.exports = {
-  applySecurity, authLimiter, apiLimiter, webhookLimiter, sanitizeBody, sanitizeObject, ALLOWED_ORIGINS, explicarCorsRechazado,
+  applySecurity, authLimiter, enumLimiter, crearEnumLimiter, ticketLimiter, apiLimiter, webhookLimiter, sanitizeBody, sanitizeObject, ALLOWED_ORIGINS, explicarCorsRechazado,
   editorPaginaLimiter, validarPaginaLimiter, vistaBorradorLimiter, paginaPublicaLimiter, paginaDatosLimiter, buildAllowedOrigins, RUTA_PAGINA_PUBLICA, CLAVES_LARGAS, DEV_ORIGINS,
 };

@@ -168,7 +168,9 @@ test('si la boleta no llega a crearse, el cupo se devuelve', () => {
 
   for (const ruta of ['eventos.publicos.js', 'pagos.js', 'wompi.js']) {
     const src = fs.readFileSync(path.join(__dirname, '..', 'routes', ruta), 'utf8').replace(/\r/g, '');
-    assert.match(src, /await devolverOferta\(oferta\w*\.id\);\s*\n\s*return res\.status\(500\)/,
+    /* `errorInterno` (eventos.publicos.js) también es un 500: el que no le
+       cuenta al público el mensaje de la base (D-12). */
+    assert.match(src, /await devolverOferta\(oferta\w*\.id\);\s*\n\s*return (?:res\.status\(500\)|errorInterno\(res,)/,
       `${ruta}: un fallo al emitir se queda con el cupo de esa persona`);
   }
 });
