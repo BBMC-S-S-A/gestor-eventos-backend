@@ -13,6 +13,7 @@
     "probar:smtp": "node scripts/probar-smtp.js",
     "listo:datos": "node scripts/listo-para-datos.js",
     "comprobar:base": "node scripts/comprobar-base.js",
+    "migrar:paginas-html": "node scripts/migrarPaginasHtml.js",
     "lint": "eslint . --max-warnings 200"
   },
   "devDependencies": {
