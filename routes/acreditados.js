@@ -41,6 +41,8 @@ const puestos = require('../lib/puestos.js');
 const archivos = require('../modules/archivos');
 const { fotoParaVer, quienSigueDentro } = require('../lib/credenciales.js');
 const { avisarAcreditacionPendiente } = require('../lib/avisoDeAcreditacion.js');
+const { taparDocumento } = require('../lib/respuestasPublicas.js');
+const { ticketLimiter } = require('../config/security.js');
 
 const COLS = `id, ticket_id, evento_id, orden, nombre, email, documento, telefono, foto_url,
               estado, autorizado_at, autorizado_por, credencial_gen, usado_at`;
@@ -77,6 +79,37 @@ function datosDeLaPersona(body = {}) {
 
 const publico = express.Router();
 publico.use(publica('Quien acredita a su gente se identifica con el código de su boleta, no con una cuenta: la cuadrilla de un stand no tiene usuario en la plataforma.'));
+/* `cargarBoleta` contesta 404 a un código que no existe: `ticketLimiter`
+   cuenta esos fallos y corta el barrido sin frenar a quien edita su cuadrilla. */
+publico.use('/:codigo', ticketLimiter);
+
+/* El código circula en URLs, logs y capturas (D-08), así que por esta puerta
+ * el documento de cada persona sale tapado, como en `/ticket/:codigo`.
+ *
+ * La pantalla manda de vuelta el formulario entero al guardar: si el documento
+ * llega tal como se mostró (tapado), es que no se tocó y no se escribe; si
+ * llega con `•` de otra forma, es un documento a medio borrar y se rechaza. Un
+ * `••••••432` nunca acaba guardado como documento. */
+const TAPA = '•';
+function verPuestoPublico(p) {
+  const v = verPuesto(p);
+  return { ...v, documento: v.documento ? taparDocumento(v.documento) : v.documento };
+}
+function documentoSinTapar(datos, previo) {
+  if (!('documento' in datos) || !datos.documento || !datos.documento.includes(TAPA)) return datos;
+  if (previo?.documento && datos.documento === taparDocumento(previo.documento)) {
+    const { documento, ...resto } = datos;
+    return resto;
+  }
+  const e = new Error('Escribe el documento completo.');
+  e.status = 400;
+  throw e;
+}
+
+function errorInterno(res, donde, error) {
+  console.error(`[acreditar] ${donde}: ${error?.message || error}`);
+  return res.status(500).json({ error: 'No se pudo completar la operación. Intenta de nuevo.' });
+}
 
 async function cargarBoleta(req, res, next) {
   const cod = String(req.params.codigo || '').toUpperCase().trim();
@@ -87,7 +120,7 @@ async function cargarBoleta(req, res, next) {
     .select(`id, evento_id, estado, codigo, guest_nombre,
              tipo:ticket_types!ticket_type_id(nombre, requiere_autorizacion, vigencia_desde, vigencia_hasta, autoriza)`)
     .eq('codigo', cod).maybeSingle();
-  if (error) return res.status(500).json({ error: error.message });
+  if (error) return errorInterno(res, 'cargar boleta', error);
   if (!ticket) return res.status(404).json({ error: 'Boleta no encontrada.' });
   if (ticket.estado === 'invalido' || ticket.estado === 'reembolsado') {
     return res.status(403).json({ error: `Esta boleta está ${ticket.estado}.` });
@@ -101,7 +134,7 @@ publico.get('/:codigo', cargarBoleta, async (req, res) => {
   const { data: puestos, error } = await supabase
     .from('ticket_puestos').select(COLS)
     .eq('ticket_id', req.boleta.id).order('orden');
-  if (error) return res.status(500).json({ error: error.message });
+  if (error) return errorInterno(res, 'leer puestos', error);
 
   res.json({
     boleta: { codigo: req.boleta.codigo, tipo: req.boleta.tipo?.nombre || null },
@@ -118,7 +151,7 @@ publico.get('/:codigo', cargarBoleta, async (req, res) => {
       desde: req.boleta.tipo?.vigencia_desde || null,
       hasta: req.boleta.tipo?.vigencia_hasta || null,
     },
-    puestos: (puestos || []).map(verPuesto),
+    puestos: (puestos || []).map(verPuestoPublico),
   });
 });
 
@@ -130,13 +163,15 @@ publico.get('/:codigo', cargarBoleta, async (req, res) => {
 publico.patch('/:codigo/puestos/:puestoId', cargarBoleta, async (req, res) => {
   const { puestoId } = req.params;
   try {
-    const datos = datosDeLaPersona(req.body || {});
+    let datos = datosDeLaPersona(req.body || {});
     if (!Object.keys(datos).length) return res.status(400).json({ error: 'Nada que cambiar.' });
 
     const { data: previo } = await supabase
       .from('ticket_puestos').select(COLS)
       .eq('id', puestoId).eq('ticket_id', req.boleta.id).maybeSingle();
     if (!previo) return res.status(404).json({ error: 'Ese puesto no es de esta boleta.' });
+    datos = documentoSinTapar(datos, previo);
+    if (!Object.keys(datos).length) return res.status(400).json({ error: 'Nada que cambiar.' });
     if (previo.estado === 'usado') {
       return res.status(409).json({ error: 'Esa persona ya entró: no se le puede cambiar el nombre.' });
     }
@@ -175,7 +210,7 @@ publico.patch('/:codigo/puestos/:puestoId', cargarBoleta, async (req, res) => {
       .from('ticket_puestos').update(cambios)
       .eq('id', puestoId).eq('ticket_id', req.boleta.id)
       .select(COLS).single();
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return errorInterno(res, 'poner puesto', error);
 
     await auditar({ user: null }, req.boleta.evento_id, 'puesto_acreditado', {
       entidad: 'puesto', entidadId: puestoId,
@@ -197,9 +232,10 @@ publico.patch('/:codigo/puestos/:puestoId', cargarBoleta, async (req, res) => {
       });
     }
 
-    res.json({ puesto: verPuesto(data) });
+    res.json({ puesto: verPuestoPublico(data) });
   } catch (e) {
-    res.status(400).json({ error: e.message });
+    if (e.status === 400 || /necesita un nombre/.test(e.message || '')) return res.status(400).json({ error: e.message });
+    return errorInterno(res, 'poner puesto', e);
   }
 });
 
@@ -226,6 +262,9 @@ publico.post('/:codigo/puestos/:puestoId/sustituir', cargarBoleta, async (req, r
   try {
     const destino = datosDeLaPersona(req.body || {});
     if (!destino.nombre) return res.status(400).json({ error: 'Hace falta el nombre de quien viene.' });
+    /* Quien viene es otra persona: un documento tapado aquí no es «el mismo de
+       antes», es un error. */
+    documentoSinTapar(destino, null);
 
     const { data: previo } = await supabase
       .from('ticket_puestos').select(COLS)
@@ -277,7 +316,7 @@ publico.post('/:codigo/puestos/:puestoId/sustituir', cargarBoleta, async (req, r
          credencial firmada que ya no corresponde a nadie. */
       .eq('credencial_gen', previo.credencial_gen || 0)
       .select(COLS).maybeSingle();
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return errorInterno(res, 'sustituir', error);
     if (!data) return res.status(409).json({ error: 'Alguien acaba de cambiar a esta persona. Vuelve a mirar.' });
 
     /* El rastro después de la escritura y sin cortar la respuesta si falla:
@@ -306,14 +345,15 @@ publico.post('/:codigo/puestos/:puestoId/sustituir', cargarBoleta, async (req, r
     }
 
     res.json({
-      puesto: verPuesto(data),
+      puesto: verPuestoPublico(data),
       /* Que la pantalla pueda decir la verdad completa: la credencial anterior
          ya no abre, pase lo que pase con la nueva. */
       credencial_anterior_anulada: true,
       esperando_autorizacion: exigeAutorizacion && !cambios.autorizado_at,
     });
   } catch (e) {
-    res.status(400).json({ error: e.message });
+    if (e.status === 400 || /necesita un nombre/.test(e.message || '')) return res.status(400).json({ error: e.message });
+    return errorInterno(res, 'sustituir', e);
   }
 });
 

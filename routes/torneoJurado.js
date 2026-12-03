@@ -2,7 +2,7 @@ const express = require('express');
 const supabase = require('../lib/supabase.js');
 const { verifySupabaseJWT } = require('../middleware/auth.js');
 const { assertPermiso } = require('../lib/acceso.js');
-const { exige, sesion } = require('../core/permisos');
+const { exige, sesion, cargarEvento, puede } = require('../core/permisos');
 
 /* routes/torneoJurado.js — el formato 'puntaje_jurado' (show de talento):
  * todos participan, nadie se enfrenta a nadie, califica un jurado con
@@ -77,6 +77,41 @@ async function assertMiembroEvento(eventoId, userId) {
     .select('id').eq('evento_id', eventoId).eq('user_id', userId).eq('status', 'active').maybeSingle();
   if (!m) throw new Error('No autorizado.');
   return ev;
+}
+
+/* ── Las lecturas del panel del torneo (D-03) ─────────────────────────────
+ *
+ * Antes iban con `sesion()` y nada más: cualquier cuenta, de cualquier evento,
+ * leía los equipos de cualquier torneo —con `contacto_email`, `ticket_id` y las
+ * `respuestas` del formulario— con sólo sacar los ids de la página pública.
+ *
+ * Ahora: el dueño, soporte o un miembro ACTIVO del evento. No se exige un
+ * permiso de catálogo porque el jurado es un miembro que puede no tener
+ * ninguno (lo autoriza `torneo_jurados`, no un rol) y tiene que seguir viendo
+ * la llave, la tabla y los criterios. Quién además gestiona el torneo queda en
+ * `req.gestionaTorneo`, y eso decide si salen los datos de contacto. */
+async function lecturaDelPanel(req, res, next) {
+  try {
+    if (!req.user?.id) return res.status(401).json({ error: 'Token requerido.' });
+    const { eventoId } = req.params;
+    const recurso = await cargarEvento(eventoId, req.user.id);
+    if (!recurso) return res.status(404).json({ error: 'Evento no encontrado.' });
+
+    if (puede(req.user, PERMS_TORNEO, recurso)) {
+      req.gestionaTorneo = true;
+      return next();
+    }
+
+    /* `cargarEvento` da un conjunto vacío tanto a quien no es del equipo como
+       a un miembro sin permisos: la membresía se mira aparte. */
+    const { data: m } = await supabase.from('event_members')
+      .select('id').eq('evento_id', eventoId).eq('user_id', req.user.id).eq('status', 'active')
+      .maybeSingle();
+    if (!m) return res.status(403).json({ error: 'No autorizado.' });
+
+    req.gestionaTorneo = false;
+    next();
+  } catch (e) { next(e); }
 }
 
 async function assertEsJurado(eventoId, torneoId, userId) {
@@ -170,7 +205,7 @@ async function cargarTorneoJurado(eventoId, torneoId) {
 
 /* ────────────── Criterios ────────────── */
 
-router.get('/:eventoId/torneo/:torneoId/criterios', sesion('Las notas y la rúbrica son del panel del evento; se leen con sesión.'), async (req, res) => {
+router.get('/:eventoId/torneo/:torneoId/criterios', sesion('Panel del evento: dueño o miembro activo (lecturaDelPanel); el jurado puede no tener permiso de catálogo.'), lecturaDelPanel, async (req, res) => {
   const { eventoId, torneoId } = req.params;
   const torneo = await cargarTorneoJurado(eventoId, torneoId);
   if (!torneo) return res.status(404).json({ error: 'Torneo no encontrado.' });
@@ -209,7 +244,7 @@ router.patch('/:eventoId/torneo/:torneoId/criterios', exige(PERMS_TORNEO_CONFIG)
 
 /* ────────────── Rondas ────────────── */
 
-router.get('/:eventoId/torneo/:torneoId/rondas', sesion('Las rondas son del panel del evento; se leen con sesión.'), async (req, res) => {
+router.get('/:eventoId/torneo/:torneoId/rondas', sesion('Panel del evento: dueño o miembro activo (lecturaDelPanel); el jurado puede no tener permiso de catálogo.'), lecturaDelPanel, async (req, res) => {
   const { eventoId, torneoId } = req.params;
   const torneo = await cargarTorneoJurado(eventoId, torneoId);
   if (!torneo) return res.status(404).json({ error: 'Torneo no encontrado.' });
@@ -484,10 +519,10 @@ router.post('/:eventoId/torneo/:torneoId/cerrar-ronda', exige(PERMS_TORNEO), asy
 });
 
 /* ────────────── Tabla de posiciones ──────────────
-   Igual de "pública para el panel" que /posiciones en torneos.js: sesión,
-   sin exigir membresía del evento (misma nota, copiada a propósito). */
+   Igual que /posiciones en torneos.js: dueño o miembro activo del evento
+   (lecturaDelPanel). Antes bastaba cualquier sesión (D-03). */
 
-router.get('/:eventoId/torneo/:torneoId/tabla-jurado', sesion('Las llaves y la tabla son públicas en la página del evento; aquí sólo se leen con sesión para el panel.'), async (req, res) => {
+router.get('/:eventoId/torneo/:torneoId/tabla-jurado', sesion('Panel del evento: dueño o miembro activo (lecturaDelPanel); el jurado puede no tener permiso de catálogo.'), lecturaDelPanel, async (req, res) => {
   const { eventoId, torneoId } = req.params;
   const torneo = await cargarTorneoJurado(eventoId, torneoId);
   if (!torneo) return res.status(404).json({ error: 'Torneo no encontrado.' });
@@ -547,3 +582,4 @@ module.exports.poblarPrimeraRonda = poblarPrimeraRonda;
 /* Para que `torneos.js` no vuelva a tener su propia copia. */
 module.exports.PERMS_TORNEO_CONFIG = PERMS_TORNEO_CONFIG;
 module.exports.PERMS_TORNEO = PERMS_TORNEO;
+module.exports.lecturaDelPanel = lecturaDelPanel;
