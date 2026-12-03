@@ -43,6 +43,15 @@ const { enviarEmailEvento } = require('../lib/emailPlantillas.js');
 const { resolverTicket } = require('../lib/ticketLookup.js');
 const { otorgarPuntos, reglasPuntosDeEvento } = require('../lib/gamificacion.js');
 const { porEtiqueta, prellenarValidando } = require('../lib/heredarRespuestas.js');
+const { sinDatosSensibles, esSensible } = require('../lib/respuestasPublicas.js');
+const { ticketLimiter, crearEnumLimiter } = require('../config/security.js');
+
+/* El prellenado por código contesta 200 también cuando el código no existe (no
+   distingue «no está» de «no contestó nada»), así que `ticketLimiter`, que sólo
+   cuenta los fallos, no frenaría un barrido de códigos. Éste cuenta TODAS las
+   peticiones por IP y evento; el tope es más alto que el de `enumLimiter`
+   porque una misma persona abre varios sub-eventos seguidos. */
+const prellenarSesionLimiter = crearEnumLimiter({ max: 30 });
 
 const publico = express.Router();
 
@@ -190,7 +199,7 @@ publico.get('/slug/:slug/sesiones', async (req, res) => {
  *   · No viajan las casillas: un consentimiento se da para algo concreto, y
  *     arrastrarlo a otra inscripción es firmar por alguien.
  */
-publico.get('/slug/:slug/sesiones/:sesionId/prellenar', async (req, res) => {
+publico.get('/slug/:slug/sesiones/:sesionId/prellenar', ticketLimiter, prellenarSesionLimiter, async (req, res) => {
   const codigo = String(req.query?.codigo || '').trim().toUpperCase();
   if (codigo.length < 4) return res.json({ respuestas: {} });
 
@@ -228,8 +237,14 @@ publico.get('/slug/:slug/sesiones/:sesionId/prellenar', async (req, res) => {
     .eq('evento_id', evento.id).is('session_id', null).is('torneo_id', null)
     .order('orden', { ascending: true });
 
-  const sabido = porEtiqueta(camposEvento || [], ticket.respuestas || {});
-  const respuestas = prellenarValidando({ camposDestino, sabido });
+  /* Lo sensible (documento, archivos privados) se queda fuera en los dos
+     extremos, como en `/prellenar-boleta` por código: un campo sensible del
+     evento no se hereda aunque el sub-evento pregunte lo mismo, y un campo
+     sensible del sub-evento no se rellena con nada. Tapado tampoco sirve: el
+     prellenado se copia en el formulario y se envía con `/inscribir`, así que
+     un `••••••432` acabaría guardado como documento. */
+  const sabido = porEtiqueta((camposEvento || []).filter(c => !esSensible(c)), ticket.respuestas || {});
+  const respuestas = sinDatosSensibles(prellenarValidando({ camposDestino, sabido }), camposDestino);
 
   res.json({ respuestas, cuantas: Object.keys(respuestas).length });
 });

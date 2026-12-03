@@ -33,11 +33,18 @@ const {
 
 const { prellenarValidando } = require('../lib/heredarRespuestas.js');
 const { loQueYaContesto } = require('../lib/loQueYaContesto.js');
+const { sinDatosSensibles } = require('../lib/respuestasPublicas.js');
+const { ticketLimiter } = require('../config/security.js');
 
 const router = express.Router();
 
 router.use(require('../core/permisos').publica(
   'El capitán se identifica con el código de su boleta de inscripción, no con una cuenta.'));
+
+/* `ticketLimiter`: `cargarEquipo` contesta 404, 403 o 409 según el código
+   exista o no, así que dice si un código es bueno. Cuenta sólo los fallos:
+   el capitán que abre su panel varias veces no gasta cupo. */
+router.use('/:codigo', ticketLimiter);
 
 async function cargarEquipo(req, res, next) {
   const cod = String(req.params.codigo || '').toUpperCase().trim();
@@ -111,10 +118,12 @@ router.get('/:codigo/panel', cargarEquipo, async (req, res) => {
    * hoy — y la regla vive en un solo sitio.
    *
    * `yaEscrito` es lo que el equipo ya guardó: nunca se pisa. */
-  const sabido = await loQueYaContesto(ticket.evento_id, ticket.respuestas);
-  const sugeridas = prellenarValidando({
+  /* Sin lo sensible, en el origen y en el destino: el panel se abre sólo con
+     el código, y una sugerencia tapada acabaría guardada al enviar la ficha. */
+  const sabido = await loQueYaContesto(ticket.evento_id, ticket.respuestas, { sinSensibles: true });
+  const sugeridas = sinDatosSensibles(prellenarValidando({
     camposDestino: campos, sabido, yaEscrito: equipo.respuestas || {},
-  });
+  }), campos);
 
   /* Cuándo juega. Es lo primero que se pregunta quien abre esto, y sale de los
      partidos ya programados; sin fixture todavía no hay respuesta y se dice. */

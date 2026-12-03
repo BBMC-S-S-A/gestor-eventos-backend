@@ -198,7 +198,7 @@ test('el sector se reconoce lo llame como lo llame el organizador', () => {
 
 test('el capitán del equipo hereda lo que contestó al inscribirse', () => {
   const r = sinComentarios(leer('routes/equipoTorneo.js'));
-  assert.match(r, /loQueYaContesto\(ticket\.evento_id, ticket\.respuestas\)/);
+  assert.match(r, /loQueYaContesto\(ticket\.evento_id, ticket\.respuestas(, \{ sinSensibles: true \})?\)/);
   assert.match(r, /yaEscrito: equipo\.respuestas \|\| \{\}/);
   /* Y la boleta tiene que traer las respuestas, o no hay nada que heredar. */
   assert.match(r, /'id, evento_id, estado, codigo, respuestas'/);
