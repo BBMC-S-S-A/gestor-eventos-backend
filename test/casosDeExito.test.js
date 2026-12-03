@@ -61,6 +61,21 @@ test('cifras de tarjeta: 2–3 números, porcentaje con formato', () => {
   assert.equal(cifras[2].formato, 'porcentaje');
 });
 
+test('cifras de tarjeta: si hay curadas, son las curadas y no las de las boletas', () => {
+  const m = c.agregarMetricas({ tickets: [T('usado'), T('pagado')] });
+  const curadas = [
+    { valor: 'Más de 5.000', etiqueta: 'asistentes' }, { valor: 'Más de 70', etiqueta: 'actividades' },
+    { valor: 'Más de 30', etiqueta: 'ponentes' }, { valor: 'Más de 100', etiqueta: 'citas' },
+  ];
+  const cifras = c.cifrasDeTarjeta(m, curadas);
+  assert.deepEqual(cifras, curadas.slice(0, 3));
+  assert.ok(cifras.every(x => typeof x.valor === 'string' && !x.formato));
+  /* Sin curadas (o inservibles) se queda como antes. */
+  assert.deepEqual(c.cifrasDeTarjeta(m, []).map(x => x.etiqueta), ['Asistentes', 'Boletas', 'Tasa de asistencia']);
+  assert.deepEqual(c.cifrasDeTarjeta(m, [{ valor: 5, etiqueta: 'x' }, { valor: '', etiqueta: 'y' }]).map(x => x.etiqueta), ['Asistentes', 'Boletas', 'Tasa de asistencia']);
+  assert.match(leer('routes/eventos.publicos.js'), /cifrasDeTarjeta\(metricas, caso\.cifras\)/);
+});
+
 test('funciones usadas: sólo los módulos con datos', () => {
   const metricas = c.agregarMetricas({ tickets: [T('usado')], conteos: { actividades: 3, expositores: 2 } });
   const f = c.funcionesUsadas({
