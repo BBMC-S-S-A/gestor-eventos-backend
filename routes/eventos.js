@@ -17,7 +17,7 @@ const { dispatch } = require('../lib/webhooks.js');
 const { assertPermiso } = require('../lib/acceso.js');
 const { ofrecerCupoAlSiguiente } = require('../lib/waitlistOferta.js');
 const { conSitio, listaConSitio, partirSitio } = require('../lib/eventoSitio.js');
-const { sanearCaso } = require('../lib/casoExito.js');
+const { sanearCaso, sinCasoExito } = require('../lib/casoExito.js');
 const { hashDocumento, columnasSinPregunta, clave: clavePadron, ALIAS_DOCUMENTO, extraerDocumento,
   limpiarMapeo, mapeoSugerido, filasSinCruce } = require('../lib/padronPrevio.js');
 const { exige, sesion, permisosDeMiembro, SELECT_PERMISOS } = require('../core/permisos');
@@ -274,6 +274,7 @@ router.post('/', sesion('Crear un evento no necesita permiso sobre ninguno: el q
   /* Un cliente sin actualizar crea el evento mandando la marca dentro de
      `page_json`. Se reparte igual que en el PATCH para que nazca ya con las
      columnas puestas y no haya que migrarlo después. */
+  if (insert.page_json && typeof insert.page_json === 'object') insert.page_json = sinCasoExito(insert.page_json);
   const insertFinal = partirSitio(insert, {});
 
   /* Red de seguridad de FL-05/L1: las cuentas creadas antes de que el
@@ -320,6 +321,7 @@ router.post('/:id/duplicar', sesion('Duplicar es leer un evento entero y crear o
      original y arrastrar sus referencias confundiria al organizador. */
   const page_json = { ...(origen.page_json || {}) };
   delete page_json.documentos;
+  delete page_json.caso_exito; // la copia no hereda la curación de GESTEK
 
   const insert = { owner_id: req.user.id, estado: 'borrador', titulo, page_json, aforo_vendido: 0 };
   for (const k of CAMPOS_EDITABLES) {
@@ -563,6 +565,11 @@ router.patch('/:id', sesion('Editar el evento: lo comprueba puedeEditarEvento / 
      pisarlo con este PATCH. */
   if (updates.page_json && typeof updates.page_json === 'object') {
     updates.page_json = quitarClavesDeTema(updates.page_json);
+  }
+  /* Casos de éxito (y con ellos las piezas del inicio) los cura sólo soporte
+     de GESTEK, por PUT /:id/caso-exito. Aquí no entra, ni siquiera del dueño. */
+  if (updates.page_json && typeof updates.page_json === 'object') {
+    updates.page_json = sinCasoExito(updates.page_json);
   }
 
   const updatesFinales = partirSitio(updates, actual.page_json);

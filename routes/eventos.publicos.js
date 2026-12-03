@@ -223,17 +223,17 @@ async function metricasDelCaso(evento) {
 
 /* GET /eventos/publicos/casos — tarjetas del listado */
 router.get('/casos', async (req, res) => {
-  const soloDestacados = req.query.destacados === '1';
   const { data: livianos, error } = await supabase
     .from('eventos').select('id, estado, fecha_inicio, fecha_fin, page_json->caso_exito')
     .is('deleted_at', null);
   if (error) return errorInterno(res, error);
 
   const ahora = new Date();
-  let elegibles = (livianos || [])
+  /* La única marca de curación es `publicado` (sólo soporte la cambia). Esta
+     lista es la de /casos Y la de las piezas del inicio: no hay otra. */
+  const elegibles = casoExito.ordenarCasos((livianos || [])
     .filter(e => e.caso_exito?.publicado === true
-      && casoExito.eventoTerminado(e, ahora));
-  if (soloDestacados) elegibles = casoExito.elegirDestacados(elegibles);
+      && casoExito.eventoTerminado(e, ahora)));
   const ids = elegibles.map(e => e.id);
   if (!ids.length) {
     res.set('Cache-Control', 'public, max-age=300');
@@ -242,7 +242,7 @@ router.get('/casos', async (req, res) => {
 
   try {
     const { data: eventos, error: errEv } = await supabase
-      .from('eventos').select(COLS_CASO).in('id', ids).order('fecha_inicio', { ascending: false });
+      .from('eventos').select(COLS_CASO).in('id', ids);
     if (errEv) throw new Error(errEv.message);
 
     const casos = [];
@@ -263,10 +263,8 @@ router.get('/casos', async (req, res) => {
         cifras: casoExito.cifrasDeTarjeta(metricas),
       });
     }
-    if (soloDestacados) { // en el orden elegido por soporte
-      const pos = new Map(ids.map((id, i) => [id, i]));
-      casos.sort((a, b) => pos.get(a.id) - pos.get(b.id));
-    }
+    const pos = new Map(ids.map((id, i) => [id, i]));
+    casos.sort((a, b) => pos.get(a.id) - pos.get(b.id));
     res.set('Cache-Control', 'public, max-age=300');
     res.json({ casos: casos.map(({ id, ...resto }) => resto) });
   } catch (e) {
@@ -313,6 +311,10 @@ router.get('/casos/:slug', async (req, res) => {
         testimonio: caso.testimonio || '',
         testimonio_autor: caso.testimonio_autor || '',
         destacar: Array.isArray(caso.destacar) ? caso.destacar : [],
+        necesidad: caso.necesidad || '',
+        ayuda: Array.isArray(caso.ayuda) ? caso.ayuda : [],
+        cifras: Array.isArray(caso.cifras) ? caso.cifras : [],
+        secciones: Array.isArray(caso.secciones) ? caso.secciones : [],
       },
       metricas,
       funciones_usadas: casoExito.funcionesUsadas({ metricas, conteos, page_json: evento.page_json }),

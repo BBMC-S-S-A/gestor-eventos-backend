@@ -124,29 +124,72 @@ test('las rutas públicas de casos no piden datos de personas', () => {
   assert.match(bloque, /public, max-age=300/);
 });
 
-test('destacado y orden se sanean', () => {
+test('orden se sanea y ya no existe la marca «destacado»', () => {
   const r = c.sanearCaso({ destacado: true, orden: '3.7' });
-  assert.equal(r.destacado, true);
   assert.equal(r.orden, 3);
-  assert.equal(c.sanearCaso({ destacado: 'si', orden: -5 }).destacado, false);
+  assert.equal('destacado' in r, false);
   assert.equal(c.sanearCaso({ orden: -5 }).orden, 0);
   assert.equal(c.sanearCaso({ orden: 99999 }).orden, 999);
   assert.equal(c.sanearCaso({ orden: 'abc' }).orden, 0);
-  assert.equal(c.sanearCaso(null).destacado, false);
 });
 
-test('elegirDestacados: sólo destacados, por orden, máximo 4', () => {
-  const caso = (id, destacado, orden) => ({ id, caso_exito: { destacado, orden } });
-  const lista = [caso('a', true, 5), caso('b', false, 0), caso('c', true, 1), caso('d', true, 1),
-    caso('e', true, 9), caso('f', true, 2), caso('g', true, 0)];
-  assert.deepEqual(c.elegirDestacados(lista).map(x => x.id), ['g', 'c', 'd', 'f']);
-  assert.deepEqual(c.elegirDestacados([caso('x', false, 0)]), []);
-  assert.deepEqual(c.elegirDestacados(null), []);
+test('ordenarCasos: por orden y, a igualdad, el más reciente primero; no recorta', () => {
+  const caso = (id, orden, fecha) => ({ id, fecha_inicio: fecha, caso_exito: { orden } });
+  const lista = [caso('a', 5, '2026-01-01'), caso('b', 0, '2026-02-01'), caso('c', 0, '2026-03-01'),
+    caso('d', 1, '2026-01-01'), caso('e', 9, '2026-01-01'), caso('f', 2, '2026-01-01')];
+  assert.deepEqual(c.ordenarCasos(lista).map(x => x.id), ['c', 'b', 'd', 'f', 'a', 'e']);
+  assert.deepEqual(c.ordenarCasos(null), []);
 });
 
-test('la ruta del listado soporta ?destacados=1 sin exponer el id', () => {
+test('sanearCaso conserva necesidad, ayuda, cifras y secciones, recortadas', () => {
+  const r = c.sanearCaso({
+    necesidad: ' hace falta ', ayuda: ['uno', 3, '', 'dos'],
+    cifras: [{ valor: 'Más de 5.000', etiqueta: 'asistentes' }, { valor: '', etiqueta: 'x' }, 'no'],
+    secciones: [{ titulo: 'Torneos', items: ['a', '', 'b'] }, { titulo: '', items: ['z'] }, { titulo: 'Vacía', items: [] }],
+  });
+  assert.equal(r.necesidad, 'hace falta');
+  assert.deepEqual(r.ayuda, ['uno', 'dos']);
+  assert.deepEqual(r.cifras, [{ valor: 'Más de 5.000', etiqueta: 'asistentes' }]);
+  assert.deepEqual(r.secciones, [{ titulo: 'Torneos', items: ['a', 'b'] }]);
+});
+
+test('la lista de casos es una sola: sin ?destacados y sin exponer el id', () => {
   const src = leer('routes/eventos.publicos.js');
-  assert.match(src, /req\.query\.destacados === '1'/);
-  assert.match(src, /elegirDestacados/);
+  assert.doesNotMatch(src, /destacados/);
+  assert.match(src, /casoExito\.ordenarCasos/);
   assert.match(src, /casos: casos\.map\(\(\{ id, \.\.\.resto \}\) => resto\)/);
+});
+
+test('sinCasoExito quita sólo esa clave', () => {
+  assert.deepEqual(c.sinCasoExito({ a: 1, caso_exito: { publicado: true } }), { a: 1 });
+  assert.equal(c.sinCasoExito(null), null);
+});
+
+test('el organizador no puede curar: PATCH, crear y duplicar descartan caso_exito', () => {
+  const src = leer('routes/eventos.js');
+  assert.match(src, /updates\.page_json = sinCasoExito\(updates\.page_json\)/);
+  assert.match(src, /insert\.page_json = sinCasoExito\(insert\.page_json\)/);
+  assert.match(src, /delete page_json\.caso_exito/);
+});
+
+test('Explorar sólo lista eventos publicados y vigentes: un finalizado no sale', () => {
+  const src = leer('routes/eventos.publicos.js');
+  const i = src.indexOf("router.get('/', async");
+  const bloque = src.slice(i, i + 1800);
+  assert.match(bloque, /\.eq\('estado', 'publicado'\)/);
+  assert.match(bloque, /fecha_fin\.gte\./);
+});
+
+test('FESTECH: finalizado, publicado como caso y con cifras redondeadas «Más de»', () => {
+  const f = require('../lib/casos/festech.js');
+  assert.equal(f.EVENTO.estado, 'finalizado');
+  assert.equal(c.eventoTerminado(f.EVENTO), true);
+  const caso = c.sanearCaso(f.CASO_EXITO);
+  assert.equal(caso.publicado, true);
+  assert.ok(caso.cifras.length >= 3);
+  assert.ok(caso.cifras.every(x => /^Más de /.test(x.valor)));
+  // nada exacto de la fuente (5.500, 177, 844.000, 4,5 millones…)
+  const todo = JSON.stringify(caso);
+  for (const exacto of ['5.500', '177', '844', '4,5', '44 compradores']) assert.ok(!todo.includes(exacto), exacto);
+  assert.ok(caso.secciones.length === 3 && caso.ayuda.length >= 4 && caso.necesidad.length > 50);
 });
