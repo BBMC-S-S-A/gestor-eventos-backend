@@ -137,14 +137,18 @@ test('B1: probar códigos en el prellenado de sub-eventos se corta', async () =>
     tickets: { data: null, error: null },
   };
   const estados = [];
-  for (let i = 0; i < 31; i++) {
+  for (let i = 0; i < 121; i++) {
     const r = await pedir(`/eventos/publicos/slug/feria-barrido/sesiones/ses-1/prellenar?codigo=ZZZZ${i}`);
     estados.push(r.status);
   }
   /* Un código que no existe contesta 200 vacío (no dice si existe)… */
-  assert.deepEqual(estados.slice(0, 30), Array(30).fill(200));
+  assert.deepEqual(estados.slice(0, 120), Array(120).fill(200));
   /* …y aun así el barrido se corta. */
-  assert.equal(estados[30], 429);
+  assert.equal(estados[120], 429);
+  /* Y agotar este cupo NO bloquea «Mi boleta»: /ticket/:codigo tiene su propio
+     limitador y no cuenta los 429 de aquí. */
+  const ticket = await pedir('/eventos/publicos/ticket/NOEXISTE');
+  assert.notEqual(ticket.status, 429);
 });
 
 /* ── B2 ───────────────────────────────────────────────────────────────── */

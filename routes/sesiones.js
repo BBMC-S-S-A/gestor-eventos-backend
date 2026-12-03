@@ -50,8 +50,13 @@ const { ticketLimiter, crearEnumLimiter } = require('../config/security.js');
    distingue «no está» de «no contestó nada»), así que `ticketLimiter`, que sólo
    cuenta los fallos, no frenaría un barrido de códigos. Éste cuenta TODAS las
    peticiones por IP y evento; el tope es más alto que el de `enumLimiter`
-   porque una misma persona abre varios sub-eventos seguidos. */
-const prellenarSesionLimiter = crearEnumLimiter({ max: 30 });
+   porque una misma persona abre varios sub-eventos seguidos y el modal pide el
+   prellenado mientras se escribe el código; además, en un recinto con wifi
+   compartido muchas personas salen por la misma IP. NO se encadena con
+   `ticketLimiter`: sus 429 contarían como fallos en el cupo compartido con
+   /ticket/:codigo y bloquearían «Mi boleta» en la puerta. Con códigos de 8
+   caracteres de 32 símbolos, 120 cada 15 min sigue haciendo inviable el barrido. */
+const prellenarSesionLimiter = crearEnumLimiter({ max: 120 });
 
 const publico = express.Router();
 
@@ -199,7 +204,7 @@ publico.get('/slug/:slug/sesiones', async (req, res) => {
  *   · No viajan las casillas: un consentimiento se da para algo concreto, y
  *     arrastrarlo a otra inscripción es firmar por alguien.
  */
-publico.get('/slug/:slug/sesiones/:sesionId/prellenar', ticketLimiter, prellenarSesionLimiter, async (req, res) => {
+publico.get('/slug/:slug/sesiones/:sesionId/prellenar', prellenarSesionLimiter, async (req, res) => {
   const codigo = String(req.query?.codigo || '').trim().toUpperCase();
   if (codigo.length < 4) return res.json({ respuestas: {} });
 
