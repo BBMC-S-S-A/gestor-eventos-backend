@@ -106,7 +106,7 @@ test('el hash no depende del orden de las claves', () => {
 
 test('el esquema se documenta entero y el ejemplo es válido', () => {
   const filas = T.documentarEsquema();
-  for (const r of ['navbar.estilo', 'aviso_entrada.texto_enlace', 'logo.tamano_barra', 'fondo.degradado.colores', 'animaciones.al_scroll', 'boletas.boton.texto', 'pie.texto', 'escarapelas.tamano', 'agenda.estilo', 'navbar.enlaces[].url']) {
+  for (const r of ['navbar.estilo', 'aviso_entrada.texto_enlace', 'logo.tamano_barra', 'fondo.degradado.colores', 'animaciones.al_scroll', 'boletas.boton.texto', 'pie.texto', 'escarapelas.tamano', 'navbar.enlaces[].url']) {
     assert.ok(filas.some(f => f.ruta === r), r);
   }
   ok(T.EJEMPLO);
