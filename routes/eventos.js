@@ -37,6 +37,8 @@ const { sincronizarZonas, sincronizarPuertas, conZonas } = require('../lib/zonas
 const { topeValido, TOPE_MAX } = require('../lib/ajustesRueda.js');
 const { fallaPaginas } = require('../lib/bloquesLanding.js');
 const paginaHtmlServicio = require('../lib/paginaHtmlServicio.js');
+const { servicio: temaServicio, ErrorTema, quitarClavesDeTema } = require('../lib/temaServicio.js');
+const temaPagina = require('../lib/temaPagina.js');
 const { anotarAccionDelAgente } = require('../lib/auditarAgente.js');
 const { editorPaginaLimiter, validarPaginaLimiter } = require('../config/security.js');
 
@@ -549,6 +551,12 @@ router.patch('/:id', sesion('Editar el evento: lo comprueba puedeEditarEvento / 
     const r = recortarPageJson(updates.page_json, llaves);
     if (r.error) return res.status(403).json({ error: r.error });
     updates.page_json = r.page_json;
+  }
+  /* El tema (y su borrador y su pendiente) se cambia sólo por sus rutas
+     —`/:id/tema/*`—: una copia vieja del evento en el navegador no puede
+     pisarlo con este PATCH. */
+  if (updates.page_json && typeof updates.page_json === 'object') {
+    updates.page_json = quitarClavesDeTema(updates.page_json);
   }
 
   const updatesFinales = partirSitio(updates, actual.page_json);
@@ -1117,6 +1125,72 @@ router.post('/:id/paginas/:pid/html/pendiente/rechazar', exige(PERMS_PAGINA), ed
     anotarPagina(req, 'rechazar_publicacion_pagina', { pagina: req.params.pid }, r);
     res.json(r);
   } catch (e) { return responderPagina(res, e); }
+});
+
+/* ── El TEMA de la página pública (lib/temaPagina.js, lib/temaServicio.js) ──
+ *
+ * El mismo flujo que la página hecha por IA: guardar escribe un BORRADOR, el
+ * agente por MCP sólo deja una PENDIENTE y el dueño (con `publicar_evento`) la
+ * confirma o la rechaza. Errores `{error, detalle?}`: 422 no valida, 409 hash
+ * cambiado o sin borrador. */
+function responderTema(res, e) {
+  const status = e instanceof ErrorTema ? e.status : 500;
+  if (status >= 500) console.error('[tema]', e?.message);
+  return res.status(status).json({
+    error: status >= 500 ? 'Error interno.' : e.message,
+    ...(e instanceof ErrorTema && e.detalle ? { detalle: e.detalle } : {}),
+  });
+}
+
+router.get('/:id/tema', exige(PERMS_PAGINA), async (req, res) => {
+  try {
+    res.set('Cache-Control', 'private, no-store');
+    res.json({ ...(await temaServicio().ver(req.params.id)), defectos: temaPagina.TEMA_DEFECTO, iconos: temaPagina.ICONOS, animaciones: temaPagina.ANIMACIONES });
+  } catch (e) { return responderTema(res, e); }
+});
+
+/* Sólo valida (no guarda): lo usa la vista previa en vivo del panel. */
+router.post('/:id/tema/validar', exige(PERMS_PAGINA), validarPaginaLimiter, async (req, res) => {
+  const r = temaPagina.validarTema(req.body?.tema);
+  res.json(r.errores ? { valido: false, errores: r.errores } : { valido: true, tema: r.tema });
+});
+
+router.put('/:id/tema/borrador', exige(PERMS_PAGINA), editorPaginaLimiter, async (req, res) => {
+  try {
+    const { tema, parche } = req.body || {};
+    const r = await temaServicio().guardarBorrador(req.params.id, { tema, parche, via: 'panel' });
+    anotarPagina(req, 'editar_tema_pagina', {}, { hash: r.hash });
+    res.json(r);
+  } catch (e) { return responderTema(res, e); }
+});
+
+router.delete('/:id/tema/borrador', exige(PERMS_PAGINA), editorPaginaLimiter, async (req, res) => {
+  try { res.json(await temaServicio().descartarBorrador(req.params.id)); } catch (e) { return responderTema(res, e); }
+});
+
+/* El dueño publica el borrador que está viendo. */
+router.post('/:id/tema/publicar', exige(PERMS_EN_EL_AIRE), editorPaginaLimiter, async (req, res) => {
+  try {
+    const r = await temaServicio().publicarDirecto(req.params.id, { hash: req.body?.hash });
+    anotarPagina(req, 'publicar_tema_pagina', {}, r);
+    res.json(r);
+  } catch (e) { return responderTema(res, e); }
+});
+
+router.post('/:id/tema/pendiente/confirmar', exige(PERMS_EN_EL_AIRE), editorPaginaLimiter, async (req, res) => {
+  try {
+    const r = await temaServicio().confirmarPendiente(req.params.id, { hash: req.body?.hash });
+    anotarPagina(req, 'confirmar_publicacion_tema', {}, r);
+    res.json(r);
+  } catch (e) { return responderTema(res, e); }
+});
+
+router.post('/:id/tema/pendiente/rechazar', exige(PERMS_PAGINA), editorPaginaLimiter, async (req, res) => {
+  try {
+    const r = await temaServicio().rechazarPendiente(req.params.id);
+    anotarPagina(req, 'rechazar_publicacion_tema', {}, r);
+    res.json(r);
+  } catch (e) { return responderTema(res, e); }
 });
 
 /* ── Páginas html quitadas de la landing (borrado suave) ── */
