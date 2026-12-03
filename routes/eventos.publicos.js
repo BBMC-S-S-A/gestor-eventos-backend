@@ -50,6 +50,7 @@ const { prellenarFicha, porEtiqueta, prellenar } = require('../lib/heredarRespue
 const { loQueYaContesto } = require('../lib/loQueYaContesto.js');
 const { limpiarOrigen } = require('../lib/origenDeRegistro.js');
 const { conSitio } = require('../lib/eventoSitio.js');
+const { sinBorradores: sinBorradoresDeTema } = require('../lib/temaServicio.js');
 const casoExito = require('../lib/casoExito.js');
 const { bloqueDeSeccion } = require('../lib/bloquesLanding.js');
 const {
@@ -1875,7 +1876,11 @@ router.get('/slug/:slug', async (req, res) => {
   /* El HTML de una página propia no viaja aquí: pesa, y la página de GESTEK
      no lo pinta —lo pide aparte, aislado (`/slug/:slug/pagina-html/:pagina`). */
   evento.paginas = sinHtml(evento.paginas);
-  res.json({ evento: conSitio(await conZonas(evento)) });
+  /* El borrador y la publicación pendiente del tema no son públicos: sólo el
+     tema publicado viaja en `page_json.tema` (lib/temaServicio.js). */
+  const publico = conSitio(await conZonas(evento));
+  if (publico.page_json) publico.page_json = sinBorradoresDeTema(publico.page_json);
+  res.json({ evento: publico });
 });
 
 /* ── Página propia en HTML (lib/paginaHtml.js, lib/paginaHtmlServicio.js) ──
