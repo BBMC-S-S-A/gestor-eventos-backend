@@ -22,6 +22,15 @@ const express = require('express');
 const { sesion, publica } = require('../core/permisos');
 const { verifySupabaseJWT } = require('../middleware/auth.js');
 const oauth = require('../lib/oauth.js');
+const { alcancesValidos } = require('../lib/alcanceMcp.js');
+
+/* `mcp` dice «es para el conector»; el resto son los grupos de
+   lib/alcanceMcp.js, que es lo que de verdad limita lo que Claude puede hacer. */
+const ALCANCES_OAUTH = ['mcp', 'leer', 'pagina', 'montar', 'publicar', 'dinero'];
+
+/* Lo que se guarda: 'mcp' más los alcances que existen. Una palabra inventada
+   no se guarda (no puede colarse un permiso que nadie revisa). */
+const limpiarScope = (scope) => ['mcp', ...alcancesValidos(String(scope || '').split(/\s+/).filter(Boolean))].join(' ');
 
 const router = express.Router();
 
@@ -32,7 +41,7 @@ function recursoProtegido(req, res) {
   res.json({
     resource: `${base}/mcp`,
     authorization_servers: [base],
-    scopes_supported: ['mcp'],
+    scopes_supported: ALCANCES_OAUTH,
     bearer_methods_supported: ['header'],
     resource_documentation: `${base}/mcp/estado`,
   });
@@ -52,7 +61,7 @@ function servidorAutorizacion(req, res) {
     token_endpoint: `${base}/oauth/token`,
     registration_endpoint: `${base}/oauth/register`,
     revocation_endpoint: `${base}/oauth/revoke`,
-    scopes_supported: ['mcp'],
+    scopes_supported: ALCANCES_OAUTH,
     response_types_supported: ['code'],
     grant_types_supported: ['authorization_code', 'refresh_token'],
     /* Cliente público: la prueba es PKCE, no un secreto. */
@@ -136,7 +145,7 @@ router.post('/oauth/aprobar', verifySupabaseJWT, sesion('Aprobar SÍ pide sesió
   if (v.error) return res.status(400).json({ error: v.error });
 
   const r = await oauth.emitirCodigo({
-    client_id, owner_id: req.user.id, redirect_uri, code_challenge, scope,
+    client_id, owner_id: req.user.id, redirect_uri, code_challenge, scope: limpiarScope(scope),
   });
   if (r.error) return res.status(400).json({ error: r.error });
 
@@ -195,3 +204,4 @@ router.delete('/me/conexiones/mcp/:id', verifySupabaseJWT, sesion("Los conectore
 });
 
 module.exports = router;
+module.exports._test = { limpiarScope, ALCANCES_OAUTH };

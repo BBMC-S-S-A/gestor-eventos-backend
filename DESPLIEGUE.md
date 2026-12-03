@@ -189,3 +189,26 @@ prueba y apuntar dónde se rompe.
   navbar escriben todos sobre el mismo JSON desde copias distintas del evento en
   memoria. Así fue como la marca se borraba sola. Las plantillas de correo
   salieron de ahí en la 0052; el resto sigue dentro y sigue siendo frágil.
+
+## Página hecha por IA (migración 0141)
+
+Después de aplicar `db/migrations/0141_paginas_html.sql` (Supabase) o
+`db/migraciones/011_paginas_html.sql` (MySQL), correr una vez:
+
+```bash
+npm run migrar:paginas-html          # mueve el HTML de eventos.paginas a paginas_html
+npm run migrar:paginas-html -- --ver # sólo cuenta
+```
+
+Es idempotente. Mientras no se corra, las páginas siguen sirviéndose (el HTML
+heredado se lee como publicado v1). Variable opcional: `PAGINA_VISTA_SECRET`
+(firma los enlaces de vista previa; si falta se deriva de `JWT_SECRET`).
+
+Si la 0141 ya se había aplicado antes de los estados `pendiente` y `eliminada`,
+aplicar también `db/migrations/0142_paginas_html_pendiente_eliminada.sql`
+(idempotente; en MySQL no hace falta nada).
+
+La página propia se sirve con una CSP de contención (sin red: `connect-src
+'none'`; scripts y estilos sólo en línea o de cdn.tailwindcss.com,
+cdn.jsdelivr.net, unpkg.com y cdnjs.cloudflare.com). Ver `politicaPagina` en
+`lib/paginaHtml.js`.
