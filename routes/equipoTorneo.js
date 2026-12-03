@@ -33,7 +33,7 @@ const {
 
 const { prellenarValidando } = require('../lib/heredarRespuestas.js');
 const { loQueYaContesto } = require('../lib/loQueYaContesto.js');
-const { sinDatosSensibles } = require('../lib/respuestasPublicas.js');
+const { sinDatosSensibles, respuestasPublicas, conservarSensiblesTapados } = require('../lib/respuestasPublicas.js');
 const { ticketLimiter } = require('../config/security.js');
 
 const router = express.Router();
@@ -144,7 +144,10 @@ router.get('/:codigo/panel', cargarEquipo, async (req, res) => {
   if (eRivales) console.error(`[equipo] rivales de ${torneo.id}: ${eRivales.message}`);
 
   res.json({
-    equipo,
+    /* El panel se abre sólo con el código, que circula en URLs y capturas: el
+       documento de la ficha sale tapado (D-08), y `PUT /ficha` ignora el que
+       vuelva tapado. */
+    equipo: { ...equipo, respuestas: respuestasPublicas(equipo.respuestas, campos) },
     torneo,
     evento,
     campos,
@@ -190,9 +193,12 @@ router.put('/:codigo/ficha', cargarEquipo, async (req, res) => {
     /* La misma validación que el panel y que el registro de asistentes. Si el
        torneo declara «rango» obligatorio, aquí también lo es: un formulario que
        se puede saltar por otra puerta no es un formulario. */
-    const fallo = validarFormulario(campos, req.body.respuestas || {});
+    let enviadas = req.body.respuestas || {};
+    try { enviadas = conservarSensiblesTapados(enviadas, equipo.respuestas, campos); }
+    catch (e) { return res.status(e.status || 400).json({ error: e.message }); }
+    const fallo = validarFormulario(campos, enviadas);
     if (fallo) return res.status(400).json({ error: fallo });
-    cambios.respuestas = normalizarRespuestas(campos, req.body.respuestas || {});
+    cambios.respuestas = normalizarRespuestas(campos, enviadas);
   }
 
   if (Object.keys(cambios).length === 0) return res.status(400).json({ error: 'Sin cambios.' });
@@ -203,7 +209,8 @@ router.put('/:codigo/ficha', cargarEquipo, async (req, res) => {
     .from('torneo_equipos').update(cambios).eq('id', equipo.id).select().single();
   if (error) return res.status(500).json({ error: error.message });
 
-  res.json({ equipo: data });
+  /* Tapado también al responder: es la misma ficha que lee el panel. */
+  res.json({ equipo: { ...data, respuestas: respuestasPublicas(data.respuestas, campos) } });
 });
 
 module.exports = router;
