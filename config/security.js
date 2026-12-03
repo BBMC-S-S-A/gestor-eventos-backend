@@ -34,8 +34,11 @@ const DEV_ORIGINS = ['http://localhost:5173', 'http://localhost:3000', 'http://l
  * cuanto alguien ponía dos orígenes para que CORS dejara pasar al segundo
  * frontend, los correos empezaban a mandar `https://uno.com,https://dos.com/...`.
  * Ver el comentario de ese archivo. */
-function buildAllowedOrigins() {
-  const origins = [...DEV_ORIGINS];
+function buildAllowedOrigins({ produccion = process.env.NODE_ENV === 'production' } = {}) {
+  /* Los de desarrollo (localhost) sólo fuera de producción: si no, cualquiera
+     con un servidor local podía llamar a la API con credenciales y enmarcar la
+     página propia de un evento (frame-ancestors sale de esta misma lista). */
+  const origins = produccion ? [] : [...DEV_ORIGINS];
   for (const u of origenesFrontend()) {
     if (!origins.includes(u)) origins.push(u);
   }
@@ -193,9 +196,41 @@ const apiLimiter = rateLimit({
   handler        : rateLimitHandler,
   /* Webhooks de MP y Supabase no deben gastar cuota */
   skip(req) {
-    return req.path.startsWith('/webhooks/');
+    /* Y la página propia de un evento y sus datos: los pide el iframe de cada
+       visitante, y en un evento todos salen por la misma IP (la NAT del
+       recinto). Tienen sus propios límites, más altos (`paginaPublicaLimiter` y
+       `paginaDatosLimiter`). */
+    return req.path.startsWith('/webhooks/') || RUTA_PAGINA_PUBLICA.test(req.path);
   },
 });
+
+const RUTA_PAGINA_PUBLICA = /^\/eventos\/publicos\/slug\/[^/]+\/(?:pagina-html\/|pagina-datos(?:\/|$))/;
+
+/* ── Límites de la página hecha por IA ─────────────────────────────────── */
+function limite({ max, clave }) {
+  return rateLimit({
+    windowMs: 60 * 1000,
+    limit: max,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    handler: rateLimitHandler,
+    ...(clave ? { keyGenerator: clave } : {}),
+  });
+}
+/* Escrituras del editor (guardar, publicar, restaurar, descartar…): por cuenta. */
+const editorPaginaLimiter = limite({ max: 30, clave: (req) => String(req.user?.id || 'anonimo') });
+/* Validar el HTML (revisarHtml sobre hasta 300.000 caracteres): por cuenta. */
+const validarPaginaLimiter = limite({ max: 30, clave: (req) => String(req.user?.id || 'anonimo') });
+/* La vista previa firmada del borrador: por IP. */
+const vistaBorradorLimiter = limite({ max: 60 });
+/* La página pública en HTML: por IP, alto (un recinto entero detrás de una
+   NAT). */
+const paginaPublicaLimiter = limite({ max: 300 });
+/* Sus datos (`GESTEK.datos()`), con su PROPIO contador y más alto: cada
+   página los pide al cargar y al refrescar, y la respuesta sale de la caché
+   de 15 s (lib/datosPagina.js), así que no cuestan una lectura cada una.
+   Compartir el límite con el HTML dejaba sin página a un recinto entero. */
+const paginaDatosLimiter = limite({ max: 600 });
 
 /* ── Sanitización básica de body ─────────────────────────── */
 function sanitizeInput(value, maxLength = 50000) {
@@ -204,15 +239,19 @@ function sanitizeInput(value, maxLength = 50000) {
   return value.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '').slice(0, maxLength);
 }
 
+/* Las claves que pueden pasar de 50.000 caracteres: el HTML de la página
+   propia y el `poner` de sus reemplazos. Tope = 2 × MAX_HTML para que lo que
+   se pasa LLEGUE entero a `revisarHtml`, que lo rechaza con un error legible,
+   en vez de cortarlo aquí y guardar media página. */
+const CLAVES_LARGAS = new Set(['html', 'poner']);
+const TOPE_LARGO = 2 * 300000;
+
 function sanitizeObject(obj, depth = 0) {
   if (depth > 8 || typeof obj !== 'object' || obj === null) return obj;
   if (Array.isArray(obj)) return obj.map(item => sanitizeObject(item, depth + 1));
   const clean = {};
   for (const [k, v] of Object.entries(obj)) {
-    /* `html` es la página propia de un evento (lib/paginaHtml.js): puede
-       pasar de 50.000 caracteres, y cortarla a la mitad la rompe. Su tope lo
-       pone la validación de la página. */
-    clean[k] = typeof v === 'string' ? sanitizeInput(v, k === 'html' ? 300000 : 50000) : sanitizeObject(v, depth + 1);
+    clean[k] = typeof v === 'string' ? sanitizeInput(v, CLAVES_LARGAS.has(k) ? TOPE_LARGO : 50000) : sanitizeObject(v, depth + 1);
   }
   return clean;
 }
@@ -281,4 +320,7 @@ function applySecurity(app) {
   }
 }
 
-module.exports = { applySecurity, authLimiter, enumLimiter, crearEnumLimiter, ticketLimiter, apiLimiter, webhookLimiter, sanitizeBody, ALLOWED_ORIGINS, explicarCorsRechazado };
+module.exports = {
+  applySecurity, authLimiter, enumLimiter, crearEnumLimiter, ticketLimiter, apiLimiter, webhookLimiter, sanitizeBody, sanitizeObject, ALLOWED_ORIGINS, explicarCorsRechazado,
+  editorPaginaLimiter, validarPaginaLimiter, vistaBorradorLimiter, paginaPublicaLimiter, paginaDatosLimiter, buildAllowedOrigins, RUTA_PAGINA_PUBLICA, CLAVES_LARGAS, DEV_ORIGINS,
+};

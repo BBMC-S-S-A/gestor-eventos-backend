@@ -92,6 +92,7 @@ CREATE INDEX `idx_oauth_tokens_owner` ON `oauth_tokens` (`owner_id`, `revocado`)
 CREATE UNIQUE INDEX `oauth_tokens_refresh_hash_key` ON `oauth_tokens` (`refresh_hash`);
 CREATE UNIQUE INDEX `oauth_tokens_token_hash_key` ON `oauth_tokens` (`token_hash`);
 CREATE UNIQUE INDEX `padron_previo_unico` ON `padron_previo` (`evento_id`, `documento_hash`);
+CREATE INDEX `paginas_html_evento_pagina_estado_idx` ON `paginas_html` (`evento_id`, `pagina_id`, `estado`);  -- 0141
 CREATE INDEX `payment_transactions_referencia_idx` ON `payment_transactions` (`referencia`);
 CREATE INDEX `payment_tx_evento_idx` ON `payment_transactions` (`evento_id`);
 CREATE INDEX `payment_tx_payment_idx` ON `payment_transactions` (`payment_id`);

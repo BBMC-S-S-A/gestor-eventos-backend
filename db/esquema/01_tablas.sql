@@ -620,6 +620,22 @@ CREATE TABLE `padron_previo` (
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 
+CREATE TABLE `paginas_html` (
+  `id` CHAR(36) NOT NULL,
+  `evento_id` CHAR(36) NOT NULL,
+  `pagina_id` VARCHAR(64) NOT NULL,
+  `estado` VARCHAR(16) NOT NULL,
+  `version` INT NULL,
+  `html` LONGTEXT NOT NULL,
+  `hash` CHAR(64) NOT NULL,
+  `caracteres` INT NOT NULL DEFAULT 0,
+  `nota` TEXT NULL,
+  `via` VARCHAR(32) NULL,
+  `creado_por` CHAR(36) NULL,
+  `creado_en` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
+
 CREATE TABLE `payment_transactions` (
   `id` CHAR(36) NOT NULL,
   `evento_id` CHAR(36) NOT NULL,

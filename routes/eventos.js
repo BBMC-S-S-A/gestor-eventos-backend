@@ -21,9 +21,24 @@ const { sanearCaso } = require('../lib/casoExito.js');
 const { hashDocumento, columnasSinPregunta, clave: clavePadron, ALIAS_DOCUMENTO, extraerDocumento,
   limpiarMapeo, mapeoSugerido, filasSinCruce } = require('../lib/padronPrevio.js');
 const { exige, sesion, permisosDeMiembro, SELECT_PERMISOS } = require('../core/permisos');
+
+/* Lo que cambia lo que está EN EL AIRE (N8) pide UN solo permiso,
+   `publicar_evento` («Publicar / cancelar»), venga por donde venga:
+     · publicar directo el borrador (editor),
+     · confirmar la publicación pendiente que pidió un agente,
+     · quitar una página publicada (PATCH de `paginas`, más abajo),
+     · recuperar una página eliminada (vuelve a salir su versión publicada).
+   Con PERMS_PAGINA (más abajo) se edita todo lo demás: guardar y descartar el borrador,
+   restaurar una versión AL BORRADOR, ver y RECHAZAR la pendiente (rechazar no
+   cambia nada de lo publicado). Antes un miembro con «editar página» podía
+   poner un HTML en el aire y no podía quitarlo. El dueño pasa siempre. */
+const PERMS_EN_EL_AIRE = ['publicar_evento'];
 const { sincronizarZonas, sincronizarPuertas, conZonas } = require('../lib/zonasTabla.js');
 const { topeValido, TOPE_MAX } = require('../lib/ajustesRueda.js');
 const { fallaPaginas } = require('../lib/bloquesLanding.js');
+const paginaHtmlServicio = require('../lib/paginaHtmlServicio.js');
+const { anotarAccionDelAgente } = require('../lib/auditarAgente.js');
+const { editorPaginaLimiter, validarPaginaLimiter } = require('../config/security.js');
 
 /* El padrón es parte de configurar el formulario del evento, así que pide lo
    mismo que editarlo. Se declara para el censo de la fase 7 en vez de dejarlo
@@ -353,6 +368,10 @@ router.post('/:id/duplicar', sesion('Duplicar es leer un evento entero y crear o
     ticket_type_id: r.ticket_type_id ? (mapaTipos[r.ticket_type_id] || null) : null,
   }));
   await clonar('speakers');
+  /* La página hecha por IA: lo publicado y su historial (no el borrador, que es
+     trabajo a medias de otro evento). Sin esto, la copia diría que tiene una
+     página publicada (`paginas[].version`) y no habría HTML que servir. */
+  await clonar('paginas_html', r => ({ ...r, id: require('crypto').randomUUID() }), q => q.neq('estado', 'borrador'));
   await clonar('sponsors');
   /* Los roles de sistema los crea sola la BD al insertar el evento. */
   await clonar('event_roles', r => r, q => q.eq('is_system', false));
@@ -370,7 +389,7 @@ router.patch('/:id', sesion('Editar el evento: lo comprueba puedeEditarEvento / 
     .from('eventos')
     /* `page_json` entra en la lectura porque el guardado lo MEZCLA en vez de
         reemplazarlo (0064): hace falta saber qué había para no borrarlo. */
-    .select('id, owner_id, slug, titulo, modo_publico, url_externa, page_json')
+    .select('id, owner_id, slug, titulo, modo_publico, url_externa, page_json, paginas')
     .eq('id', req.params.id)
     .is('deleted_at', null)
     .maybeSingle();
@@ -541,6 +560,22 @@ router.patch('/:id', sesion('Editar el evento: lo comprueba puedeEditarEvento / 
      por MCP y con un modo desarrollador eso deja de ser cierto: una página con
      bloques inventados se guardaría bien y reventaría al pintarla, delante del
      público. Ver lib/bloquesLanding.js. */
+  /* Y las páginas hechas en HTML no cambian por aquí: el editor visual sólo
+     puede renombrarlas, quitarlas o añadir una vacía. Su HTML se guarda y se
+     publica por /paginas/:pid/html (lib/paginaHtmlServicio.js). */
+  let fusionHtml = null;
+  if (updatesFinales.paginas !== undefined && Array.isArray(updatesFinales.paginas)) {
+    fusionHtml = paginaHtmlServicio.fusionarPaginasHtml(actual.paginas, updatesFinales.paginas);
+    if (fusionHtml.error) return res.status(400).json({ error: fusionHtml.error });
+    /* Quitar una página html que ya está publicada la saca del sitio: eso es
+       publicar, y pide `publicar_evento` a quien no es el dueño. Sus filas no
+       se borran (pasan a `eliminada` y se pueden recuperar). */
+    if (fusionHtml.borradasPublicadas?.length && permisosDelMiembro && !PERMS_EN_EL_AIRE.some(p => permisosDelMiembro.has(p))
+      && !permisosDelMiembro.has('*')) {
+      return res.status(403).json({ error: 'Quitar una página publicada necesita el permiso «Publicar / cancelar».', paginas: fusionHtml.borradasPublicadas });
+    }
+    updatesFinales.paginas = fusionHtml.paginas;
+  }
   if (updatesFinales.paginas !== undefined) {
     const falloBloques = fallaPaginas(updatesFinales.paginas);
     if (falloBloques) return res.status(400).json({ error: falloBloques });
@@ -573,6 +608,14 @@ router.patch('/:id', sesion('Editar el evento: lo comprueba puedeEditarEvento / 
 
   auditar(req, data.id, 'evento.editar', { entidad: 'evento', entidadId: data.id, detalle: { campos: Object.keys(updatesFinales) } });
 
+  if (fusionHtml?.borradas?.length) {
+    await paginaHtmlServicio.retirarPaginas(data.id, fusionHtml.borradas).catch((e) => {
+      console.error(`[eventos] páginas html retiradas de ${data.id}: ${e.message}`);
+    });
+  }
+  /* `GESTEK.evento` se cachea 15 s por slug (lib/datosPagina.js). */
+  try { require('../lib/datosPagina.js').invalidarDatosPagina(data.slug); } catch { /* sin caché */ }
+
   /* Subir el aforo libera sitio en TODOS los tipos de boleta a la vez, así que
      hay que recorrerlos: la lista de espera es por tipo. En segundo plano —el
      panel no espera a que salgan los correos. */
@@ -584,7 +627,7 @@ router.patch('/:id', sesion('Editar el evento: lo comprueba puedeEditarEvento / 
       .catch(() => {});
   }
 
-  res.json({ evento: conSitio(data) });
+  res.json({ evento: conSitio(data), ...(fusionHtml?.avisos?.length ? { avisos: fusionHtml.avisos } : {}) });
 });
 
 /* Helper: ¿puede este usuario editar el evento (owner o miembro con permiso)? */
@@ -935,17 +978,163 @@ router.delete('/:id/padron', exige(PERMS_PADRON), async (req, res) => {
  * preguntas del formulario que no, cada una con su etiqueta. Si el panel
  * calculara esto por su cuenta, un día ofrecería una casilla que el servidor
  * luego ignora —o peor, al revés—. */
-/* El prompt para que una IA haga la página propia del evento (lib/promptPagina.js).
-   Lo pide el modo desarrollador del editor de la página. */
+/* El prompt para que una IA haga la página propia del evento (v2,
+   lib/promptPagina.js). Lo pide el modo desarrollador del editor. */
 router.get('/:id/pagina/prompt', exige(['editar_evento']), async (req, res) => {
   try {
-    const { promptPagina } = require('../lib/promptPagina.js');
-    const { contextoPagina } = require('../lib/contextoPagina.js');
     res.set('Cache-Control', 'private, no-store');
-    res.json(promptPagina(await contextoPagina(req.params.id)));
+    res.json(await require('../lib/promptPagina.js').promptDeEvento(req.params.id));
   } catch (e) {
     res.status(e.message === 'Evento no encontrado.' ? 404 : 500).json({ error: e.message });
   }
+});
+
+/* ── La página hecha por IA, desde el editor (lib/paginaHtmlServicio.js) ──
+ *
+ * El mismo servicio que usan las herramientas MCP: guardar escribe un
+ * BORRADOR (con vista previa firmada) y publicar exige el hash de ese
+ * borrador. `pid` es el id de la página o `nueva` (sólo al guardar). Errores
+ * `{error, detalle?}`: 422 validación, 409 hash cambiado o sin borrador, 404
+ * página inexistente, 429 límite. */
+const PERMS_PAGINA = ['editar_pagina_publica', 'editar_evento'];
+/* (PERMS_EN_EL_AIRE, arriba: publicar, confirmar, quitar y recuperar.) */
+
+function responderPagina(res, e) {
+  const status = e?.status || 500;
+  if (status >= 500) console.error('[pagina-html editor]', e?.message);
+  return res.status(status).json({
+    error: status >= 500 ? (e?.message || 'Error interno.') : e.message,
+    ...(e?.detalle !== undefined && status < 500 ? { detalle: e.detalle } : {}),
+  });
+}
+
+/* Rastro en la auditoría, igual que lo que hace el agente. */
+function anotarPagina(req, nombre, input, resultado) {
+  anotarAccionDelAgente({ userId: req.user.id, nombre, input: { evento_id: req.params.id, ...input }, resultado, via: 'panel-editor' })
+    .catch(() => {});
+}
+
+const pidDe = (req) => (req.params.pid === 'nueva' ? 'nueva' : req.params.pid);
+
+router.get('/:id/pagina/datos', exige(PERMS_PAGINA), async (req, res) => {
+  try {
+    const { datosPagina } = require('../lib/datosPagina.js');
+    const evento = await datosPagina(req.params.id, { barrera: false });
+    if (!evento) return res.status(404).json({ error: 'Evento no encontrado.' });
+    res.set('Cache-Control', 'private, no-store');
+    res.json({ evento });
+  } catch (e) { return responderPagina(res, e); }
+});
+
+router.post('/:id/pagina/validar', exige(PERMS_PAGINA), validarPaginaLimiter, async (req, res) => {
+  try {
+    res.json(await paginaHtmlServicio.validar(req.params.id, req.body?.html));
+  } catch (e) { return responderPagina(res, e); }
+});
+
+router.get('/:id/paginas/:pid/html', exige(PERMS_PAGINA), async (req, res) => {
+  try {
+    const incluir = ['borrador', 'publicado', 'ambos', 'nada'].includes(req.query.incluir) ? req.query.incluir : 'nada';
+    res.set('Cache-Control', 'private, no-store');
+    res.json(await paginaHtmlServicio.estado(req.params.id, req.params.pid, incluir));
+  } catch (e) { return responderPagina(res, e); }
+});
+
+router.put('/:id/paginas/:pid/html/borrador', exige(PERMS_PAGINA), editorPaginaLimiter, async (req, res) => {
+  try {
+    const { html, nombre, nota } = req.body || {};
+    const r = await paginaHtmlServicio.guardarBorrador(req.params.id, pidDe(req), html, {
+      nombre, nota, via: 'panel', userId: req.user.id,
+    });
+    anotarPagina(req, 'guardar_pagina_html', { pagina: req.params.pid }, r);
+    res.json(r);
+  } catch (e) { return responderPagina(res, e); }
+});
+
+router.delete('/:id/paginas/:pid/html/borrador', exige(PERMS_PAGINA), editorPaginaLimiter, async (req, res) => {
+  try {
+    const r = await paginaHtmlServicio.descartarBorrador(req.params.id, req.params.pid);
+    anotarPagina(req, 'descartar_borrador_pagina', { pagina: req.params.pid }, { ...r, pagina: { id: req.params.pid } });
+    res.json(r);
+  } catch (e) { return responderPagina(res, e); }
+});
+
+router.post('/:id/paginas/:pid/html/publicar', exige(PERMS_EN_EL_AIRE), editorPaginaLimiter, async (req, res) => {
+  try {
+    const { hash, nota } = req.body || {};
+    if (typeof hash !== 'string' || !hash) {
+      return res.status(400).json({ error: 'Falta `hash`: publica el borrador que revisaste en la vista previa.' });
+    }
+    const r = await paginaHtmlServicio.publicar(req.params.id, req.params.pid, { hash, nota, via: 'panel', userId: req.user.id });
+    anotarPagina(req, 'publicar_pagina_html', { pagina: req.params.pid }, r);
+    res.json(r);
+  } catch (e) { return responderPagina(res, e); }
+});
+
+router.get('/:id/paginas/:pid/html/versiones', exige(PERMS_PAGINA), async (req, res) => {
+  try {
+    res.json(await paginaHtmlServicio.versiones(req.params.id, req.params.pid));
+  } catch (e) { return responderPagina(res, e); }
+});
+
+router.post('/:id/paginas/:pid/html/versiones/:v/restaurar', exige(PERMS_PAGINA), editorPaginaLimiter, async (req, res) => {
+  try {
+    const r = await paginaHtmlServicio.restaurar(req.params.id, req.params.pid, Number(req.params.v), { via: 'panel', userId: req.user.id });
+    anotarPagina(req, 'restaurar_version_pagina', { pagina: req.params.pid, version: Number(req.params.v) }, r);
+    res.json(r);
+  } catch (e) { return responderPagina(res, e); }
+});
+
+router.post('/:id/paginas/:pid/html/vista-previa', exige(PERMS_PAGINA), editorPaginaLimiter, async (req, res) => {
+  try {
+    res.json(await paginaHtmlServicio.vistaPrevia(req.params.id, req.params.pid));
+  } catch (e) { return responderPagina(res, e); }
+});
+
+/* ── La publicación PENDIENTE (la pide un agente por MCP; la decide el dueño)
+ *
+ * `publicar_pagina_html` no publica: deja una fila `pendiente`. Aquí la ve
+ * quien puede editar la página (con su enlace de vista previa) y la confirma
+ * —con el hash completo de lo que vio— o la rechaza. */
+router.get('/:id/paginas/:pid/html/pendiente', exige(PERMS_PAGINA), async (req, res) => {
+  try {
+    res.set('Cache-Control', 'private, no-store');
+    res.json(await paginaHtmlServicio.verPendiente(req.params.id, req.params.pid));
+  } catch (e) { return responderPagina(res, e); }
+});
+
+router.post('/:id/paginas/:pid/html/pendiente/confirmar', exige(PERMS_EN_EL_AIRE), editorPaginaLimiter, async (req, res) => {
+  try {
+    const r = await paginaHtmlServicio.confirmarPendiente(req.params.id, req.params.pid, { hash: req.body?.hash, userId: req.user.id });
+    anotarPagina(req, 'confirmar_publicacion_pagina', { pagina: req.params.pid }, r);
+    res.json(r);
+  } catch (e) { return responderPagina(res, e); }
+});
+
+router.post('/:id/paginas/:pid/html/pendiente/rechazar', exige(PERMS_PAGINA), editorPaginaLimiter, async (req, res) => {
+  try {
+    const r = await paginaHtmlServicio.rechazarPendiente(req.params.id, req.params.pid);
+    anotarPagina(req, 'rechazar_publicacion_pagina', { pagina: req.params.pid }, r);
+    res.json(r);
+  } catch (e) { return responderPagina(res, e); }
+});
+
+/* ── Páginas html quitadas de la landing (borrado suave) ── */
+router.get('/:id/paginas-html/eliminadas', exige(PERMS_PAGINA), async (req, res) => {
+  try {
+    res.set('Cache-Control', 'private, no-store');
+    res.json(await paginaHtmlServicio.paginasEliminadas(req.params.id));
+  } catch (e) { return responderPagina(res, e); }
+});
+
+/* Recuperarla la vuelve a poner en el aire con su última versión publicada:
+   pide lo mismo que publicar (PERMS_EN_EL_AIRE). */
+router.post('/:id/paginas-html/eliminadas/:pid/restaurar', exige(PERMS_EN_EL_AIRE), editorPaginaLimiter, async (req, res) => {
+  try {
+    const r = await paginaHtmlServicio.restaurarPaginaEliminada(req.params.id, req.params.pid, { nombre: req.body?.nombre });
+    anotarPagina(req, 'restaurar_pagina_eliminada', { pagina: req.params.pid }, r);
+    res.json(r);
+  } catch (e) { return responderPagina(res, e); }
 });
 
 router.get('/:id/tarjeta-contacto', exige(['gestionar_acreditacion', 'editar_evento']), async (req, res) => {
