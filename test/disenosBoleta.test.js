@@ -33,3 +33,17 @@ test('disenos: cada boleta de GESTEK.evento lleva el primer diseño que la nombr
   assert.equal(por['t-otra'], null);
   assert.equal(por['t-platea'].colores.boton_texto, '#111111');
 });
+
+test('imagenes de la página: por nombre, sólo https y nombres válidos, sin repetir', () => {
+  const { imagenesDePagina } = require('../lib/datosPagina.js');
+  const r = imagenesDePagina({ imagenes_pagina: [
+    { nombre: 'fondo', url: 'https://cdn.x/fondo.png' },
+    { nombre: 'Juice', url: 'https://cdn.x/juice.png' },
+    { nombre: 'fondo', url: 'https://cdn.x/otro.png' },
+    { nombre: 'mal nombre', url: 'https://cdn.x/a.png' },
+    { nombre: 'http', url: 'http://cdn.x/a.png' },
+    { nombre: 'comillas', url: 'https://cdn.x/a".png' },
+  ] });
+  assert.deepEqual(r, { fondo: 'https://cdn.x/fondo.png', juice: 'https://cdn.x/juice.png' });
+  assert.deepEqual(imagenesDePagina(null), {});
+});
