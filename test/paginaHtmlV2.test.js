@@ -218,7 +218,7 @@ test('la inyección lleva version 2, evento y contexto con valores por defecto',
   assert.equal(g.version, 2);
   assert.equal(g.evento.titulo, 'T');
   /* NR2: aunque se pida, `vista_previa` no llega a la página. */
-  assert.deepEqual(g.contexto, { tema: 'oscuro', idioma: 'es', invitado: false, hash: '', alto_vista: 800 });
+  assert.deepEqual(g.contexto, { tema: 'oscuro', idioma: 'es', invitado: false, hash: '', alto_vista: 800, desde_explorador: false, pantalla_completa: false });
 });
 
 test('CSP: sandbox sólo con allow-scripts (sin popups, same-origin ni top-navigation), y form-action none', () => {

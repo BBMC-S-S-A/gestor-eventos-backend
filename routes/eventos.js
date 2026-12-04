@@ -1102,9 +1102,10 @@ router.get('/:id/paginas/:pid/html', exige(PERMS_PAGINA), async (req, res) => {
 
 router.put('/:id/paginas/:pid/html/borrador', exige(PERMS_PAGINA), editorPaginaLimiter, async (req, res) => {
   try {
-    const { html, nombre, nota } = req.body || {};
+    const { html, nombre, nota, pantalla_completa } = req.body || {};
     const r = await paginaHtmlServicio.guardarBorrador(req.params.id, pidDe(req), html, {
       nombre, nota, via: 'panel', userId: req.user.id,
+      pantalla_completa: typeof pantalla_completa === 'boolean' ? pantalla_completa : undefined,
     });
     anotarPagina(req, 'guardar_pagina_html', { pagina: req.params.pid }, r);
     res.json(r);
