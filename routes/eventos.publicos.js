@@ -685,6 +685,34 @@ router.post('/slug/:slug/prellenar', slugPublico, enumLimiter, async (req, res) 
   res.json({ encontrado: Object.keys(respuestas).length > 0, respuestas, faltan });
 });
 
+/* POST /eventos/publicos/slug/:slug/mi-entrada  { email, codigo }
+ *
+ * «Ver mi entrada» para quien NO tiene sesión: el correo con el que se registró
+ * Y el código de su boleta. Las dos cosas, nunca una sola: el código solo ya
+ * abre `/ticket/:codigo`, pero aquí se pide además el correo para que quien
+ * escribe a ciegas no pueda confirmar qué códigos existen ni de quién son.
+ *
+ * Todas las negativas son la MISMA respuesta (404, mismo texto): evento sin
+ * esa boleta, correo que no es el suyo, boleta anulada. Así tampoco se puede
+ * distinguir un código real de uno inventado. Devuelve sólo lo mínimo para ir a
+ * la boleta: el código y el primer nombre. */
+router.post('/slug/:slug/mi-entrada', slugPublico, enumLimiter, async (req, res) => {
+  const codigo = String(req.body?.codigo || '').trim().toUpperCase().replace(/\s+/g, '');
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const nada = () => res.status(404).json({ encontrada: false, error: 'No encontramos una entrada con ese correo y ese código en este evento.' });
+  if (codigo.length < 4 || codigo.length > 32 || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return nada();
+
+  const { data: ev } = await supabase.from('eventos').select('id').eq('slug', req.params.slug).maybeSingle();
+  if (!ev) return nada();
+  const { data: t } = await supabase.from('tickets')
+    .select('codigo, estado, guest_nombre, guest_email, evento_id')
+    .eq('codigo', codigo).maybeSingle();
+  if (!t || t.evento_id !== ev.id) return nada();
+  if (['anulado', 'cancelado'].includes(t.estado)) return nada();
+  if (String(t.guest_email || '').trim().toLowerCase() !== email) return nada();
+  res.json({ encontrada: true, codigo: t.codigo, nombre: String(t.guest_nombre || '').split(' ')[0] || '' });
+});
+
 /* POST /eventos/publicos/slug/:slug/prellenar-boleta
  *     { codigo }  ó  { documento, email }
  *
