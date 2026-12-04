@@ -479,3 +479,27 @@ test('revisarHtml corta por tamaño ANTES de analizar (5 MB en unos ms)', () => 
   assert.deepEqual(r.resumen.botones, []);
   assert.ok(ms < 200, `tardó ${ms.toFixed(0)} ms`);
 });
+
+/* A pantalla completa la página avisa cuándo llega al final (la marca de agua
+   de GESTEK aparece sólo entonces y se va al volver a subir). */
+test('pantalla completa: el puente manda «final» al llegar abajo y al dejar de estarlo, sin repetir', () => {
+  const enviados = [];
+  const oyentes = {};
+  const documentElement = { scrollHeight: 3000, style: { setProperty() {} } };
+  const document = { documentElement, body: { children: [], scrollHeight: 3000, getBoundingClientRect: () => ({ top: 0, bottom: 3000 }) }, addEventListener: () => {}, getElementById: () => null };
+  const window = {
+    document, scrollY: 0, innerHeight: 800,
+    parent: { postMessage: (m) => enviados.push(JSON.parse(JSON.stringify(m))) },
+    addEventListener: (t, fn) => (oyentes[t] = oyentes[t] || []).push(fn),
+    console: { warn() {}, error() {} },
+  };
+  window.GESTEK = { version: 2, evento: {}, contexto: { pantalla_completa: true } };
+  vm.runInContext(`(${puente.toString()})()`, vm.createContext({ window, document, console: window.console, setTimeout: () => {}, Promise }));
+  const desplazar = (y) => { window.scrollY = y; for (const fn of oyentes.scroll || []) fn(); };
+  const finales = () => enviados.filter(m => m.accion === 'final').map(m => m.al_final);
+  desplazar(100); desplazar(500);
+  desplazar(2200); desplazar(2200);
+  desplazar(1000);
+  assert.deepEqual(finales(), [false, true, false]);
+  assert.ok(ACCIONES.includes('final'));
+});
