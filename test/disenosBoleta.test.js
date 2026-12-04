@@ -47,3 +47,35 @@ test('imagenes de la página: por nombre, sólo https y nombres válidos, sin re
   assert.deepEqual(r, { fondo: 'https://cdn.x/fondo.png', juice: 'https://cdn.x/juice.png' });
   assert.deepEqual(imagenesDePagina(null), {});
 });
+
+test('MCP: guardar y quitar imágenes de la página son del alcance «pagina», no de «montar» ni de lectura', () => {
+  const { grupoDe } = require('../lib/alcanceMcp.js');
+  assert.equal(grupoDe('guardar_imagen_pagina'), 'pagina');
+  assert.equal(grupoDe('quitar_imagen_pagina'), 'pagina');
+});
+
+test('plano: GESTEK.evento.plano trae secciones con libres y cada silla con su boleta; sin plano, null', () => {
+  const ev = { id: 'e', slug: 'e', titulo: 'E' };
+  const base = { evento: ev, tipos: [], sesiones: [], speakers: [], expositores: [], recompensas: [], torneos: [] };
+  assert.equal(armarDatosPagina(base).plano, null);
+  const espacios = [
+    { id: 'sec', nombre: 'Platea', tipo: 'seccion', modo: 'agrupador', parent_id: null },
+    { id: 's1', nombre: 'A-1', tipo: 'silla', modo: 'vendible', parent_id: 'sec', atributos: { fila: 'A', numero: 1 } },
+    { id: 's2', nombre: 'A-2', tipo: 'silla', modo: 'vendible', parent_id: 'sec', atributos: { fila: 'A', numero: 2 } },
+  ];
+  const unidades = [
+    { id: 's1', nombre: 'A-1', tipo: 'silla', parent_id: 'sec', atributos: { fila: 'A', numero: 1 }, libre: true },
+    { id: 's2', nombre: 'A-2', tipo: 'silla', parent_id: 'sec', atributos: { fila: 'A', numero: 2 }, libre: false },
+  ];
+  const d = armarDatosPagina({ ...base, plano: { espacios, unidades, loc: [{ espacio_id: 's1', ticket_type_id: 't1' }, { espacio_id: 's2', ticket_type_id: 't1' }] } });
+  assert.equal(d.plano.total_sillas, 2);
+  assert.deepEqual(d.plano.sillas[0], { id: 's1', nombre: 'A-1', tipo: 'silla', seccion: 'sec', libre: true, boleta: 't1', capacidad: null, fila: 'A', numero: '1' });
+  assert.equal(d.plano.sillas[1].libre, false);
+  assert.equal(d.plano.secciones[0].nombre, 'Platea');
+});
+
+test('puente: registrar manda la silla elegida (espacio)', () => {
+  const { puente } = require('../lib/paginaHtml.js');
+  assert.match(String(puente), /p\.espacio = String\(op\.espacio\)/);
+  assert.match(String(puente), /espacio: el\.getAttribute\('data-espacio'\)/);
+});
