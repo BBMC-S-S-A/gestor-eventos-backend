@@ -93,7 +93,7 @@ test('forma: url absoluta, marca, destinos que aplican, imágenes sólo web', ()
   assert.equal(d.url_publica, 'https://gestek.co/explorar/feria');
   assert.deepEqual(d.galeria, ['https://cdn.gestek.co/g1.jpg']);
   assert.deepEqual(d.marca, { color_primario: '#111', color_secundario: '#f90', logo: 'https://cdn.gestek.co/l.png' });
-  assert.deepEqual(d.destinos, ['agenda', 'mapa', 'mi-entrada', 'rueda', 'rueda-inscribirse', 'ranking', 'legal', 'torneos', 'networking', 'conectar']);
+  assert.deepEqual(d.destinos, ['agenda', 'mapa', 'mi-entrada', 'rueda', 'rueda-inscribirse', 'ranking', 'legal', 'torneos', 'networking', 'conectar', 'explorar', 'panel']);
   assert.equal(d.cancelado, false);
   assert.deepEqual(d.speakers[0].redes, ['https://x.com/laura']);
   assert.deepEqual(d.recompensas[0], { nombre: 'Camiseta', descripcion: null, puntos: 100, imagen: null });
