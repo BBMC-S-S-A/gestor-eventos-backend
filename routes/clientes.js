@@ -682,12 +682,13 @@ router.get('/:eventoId/dinero', exige(['ver_pagos']), async (req, res) => {
      * para poder ver cuándo las DOS fuentes no cuadran. Esa comparación no se
      * ha podido hacer nunca.
      *
-     * Se renombran en el select en vez de tocar la pantalla: los nombres que
-     * lee el panel se quedan igual, y la traducción vive donde está la consulta.
+     * Se renombran al responder, no en el select: el adaptador de MySQL
+     * (core/db/postgrest.js) no acepta `alias:columna` y LANZA, así que la
+     * pantalla entera daba error. Los nombres que lee el panel no cambian.
      */
-    const { data: tx, error: eTx } = await supabase
+    const { data: txCrudas, error: eTx } = await supabase
       .from('payment_transactions')
-      .select('id, proveedor:provider, estado:status, monto, moneda:currency, created_at')
+      .select('id, provider, status, monto, currency, created_at')
       .eq('evento_id', eventoId)
       .order('created_at', { ascending: false })
       .limit(100);
@@ -696,6 +697,9 @@ router.get('/:eventoId/dinero', exige(['ver_pagos']), async (req, res) => {
        se lee como «las pasarelas no registraron nada», que es una afirmación
        muy distinta de «no pude consultarlo». */
     if (eTx) console.error(`[dinero] no se pudieron leer las transacciones: ${eTx.message}`);
+    const tx = (txCrudas || []).map(t => ({
+      id: t.id, proveedor: t.provider, estado: t.status, monto: t.monto, moneda: t.currency, created_at: t.created_at,
+    }));
 
     res.json({
       total,
