@@ -572,6 +572,17 @@ router.patch('/:id', sesion('Editar el evento: lo comprueba puedeEditarEvento / 
     updates.page_json = sinCasoExito(updates.page_json);
   }
 
+  /* Lo que la PETICIÓN trae dentro de `page_json`, antes de mezclarlo con lo
+     que ya había. Se guarda aquí porque después de `partirSitio` ya no se
+     puede saber: el resultado lleva TODAS las claves guardadas, las que se
+     mandaron y las que no. Las dos sincronizaciones de más abajo dependen de
+     esta diferencia. */
+  const llavesPedidas = new Set(
+    updates.page_json && typeof updates.page_json === 'object'
+      ? Object.keys(updates.page_json)
+      : [],
+  );
+
   const updatesFinales = partirSitio(updates, actual.page_json);
 
   /* La landing se valida contra el catálogo de bloques ANTES de guardarla.
@@ -614,16 +625,44 @@ router.patch('/:id', sesion('Editar el evento: lo comprueba puedeEditarEvento / 
      evento ya quedó guardado, y `sincronizarZonas` no lanza — si fallara, lo
      que hay en `page_json` sigue siendo correcto y la lectura cae ahí sola.
      Sólo cuando la peticion trae zonas: el PATCH mezcla por clave, así que
-     guardar el SEO no debe tocar el plano. */
-  if (!error && updatesFinales.page_json && 'zonas' in updatesFinales.page_json) {
+     guardar el SEO no debe tocar el plano.
+
+     ── Por qué se mira `llavesPedidas` y no el page_json de salida ───────
+
+     Esa condición estaba escrita contra `updatesFinales.page_json`, que es la
+     MEZCLA: lleva las claves que mandó la petición y también todas las que ya
+     estaban guardadas. O sea que en cuanto un evento tenía puertas o zonas
+     guardadas alguna vez, las DOS sincronizaciones corrían en CADA PATCH del
+     evento —guardando el SEO, el checkout, la marca, lo que fuera—.
+
+     Y una de ellas borra por ausencia. Medido el 4 de diciembre de 2026
+     contra MySQL 8.0.46 con el esquema real: crear una zona de tipo
+     «De ingreso» en la pantalla de Zonas la insertaba y, en esa MISMA
+     petición, `sincronizarPuertas` la borraba por no estar en
+     `page_json.accesos` —que la pantalla de Zonas ni manda—. Desde el panel
+     se veía como que no se guardaba nada, sin un solo error: el síntoma de
+     siempre de este proyecto.
+
+     `llavesPedidas` se toma ANTES de mezclar, que es el único momento en que
+     todavía se sabe qué mandó quien guardó. */
+  if (!error && llavesPedidas.has('zonas')) {
     await sincronizarZonas(req.params.id, updatesFinales.page_json.zonas);
   }
   /* Y las puertas, que desde la 0096 también son zonas —de tipo ingreso—.
      Mismo trato y por la misma razón: el JSON sigue siendo el dueño de las
      reglas de la puerta (qué boletas admite, qué staff la atiende) y la fila de
-     `zonas` es el espejo que la pone en el mapa del recinto. */
-  if (!error && updatesFinales.page_json && 'accesos' in updatesFinales.page_json) {
-    await sincronizarPuertas(req.params.id, updatesFinales.page_json.accesos);
+     `zonas` es el espejo que la pone en el mapa del recinto.
+
+     Y se le pasan las puertas que HABÍA, porque su borrado es por ausencia y
+     tiene que saber de qué lista se ausentaron: las filas de tipo `ingreso`
+     que nunca estuvieron en `page_json.accesos` —las zonas «De ingreso» que
+     ofrece la pantalla de Zonas— no son suyas y no las puede borrar. */
+  if (!error && llavesPedidas.has('accesos')) {
+    await sincronizarPuertas(
+      req.params.id,
+      updatesFinales.page_json.accesos,
+      actual.page_json?.accesos,
+    );
   }
   if (error) return res.status(500).json({ error: error.message });
 

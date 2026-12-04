@@ -46,7 +46,10 @@ test('sincronizarZonas no borra las puertas', () => {
   assert.match(fn, /\.not\('id', 'in', vivos\)/);
   const sp = z.slice(z.indexOf('async function sincronizarPuertas'));
   assert.match(sp, /\.eq\('tipo', 'ingreso'\)/);
-  assert.match(sp, /\.not\('id', 'in', vivos\)/);
+  /* El borrado de puertas ya no es «todas las de ingreso menos las vivas»
+     —eso se llevaba las zonas «De ingreso» de la pantalla de Zonas— sino
+     «las que estaban antes y ya no están». También va como LISTA. */
+  assert.match(sp, /\.in\('id', quitadas\)/);
 });
 
 test('el borrado de zonas compila en MySQL con su filtro de tipo', () => {
