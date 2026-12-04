@@ -231,6 +231,16 @@ Iconos: `ninguno`, `por_defecto` y los de GESTEK (`flecha`, `compartir`, `panel`
 | `boletas.tarjeta.colores.texto` | color (#hex, rgb(), hsl(), transparent, var(--brand-primary)) | — | Color del nombre y del precio. |
 | `boletas.tarjeta.colores.borde` | color (#hex, rgb(), hsl(), transparent, var(--brand-primary)) | — | Color del borde. |
 | `boletas.tarjeta.colores.acento` | color (#hex, rgb(), hsl(), transparent, var(--brand-primary)) | — | Color del precio y de los detalles destacados. |
+| `boletas.disenos` | lista (máx 6) de objetos |  | Diseños propios por tipo de boleta: hasta 6. Ej.: Platea y Gradería con el mismo diseño y la Mesa VIP con otro. |
+| `boletas.disenos[].nombre` | texto ≤40 | `` | Nombre del diseño, para reconocerlo (no se ve en la página). |
+| `boletas.disenos[].tipos` | lista de hasta 30 ids de boleta | `[]` | Ids de los tipos de boleta que usan este diseño (`GESTEK.evento.boletas[].id` o los de «Entradas»). Varias boletas pueden compartir diseño; si una boleta aparece en dos, manda el primero. Las que no estén en ninguno usan `boletas.tarjeta`. |
+| `boletas.disenos[].etiqueta` | texto ≤32 | `` | Cinta destacada encima de la boleta («VIP», «La experiencia completa»). Vacío: sin cinta. |
+| `boletas.disenos[].estilo` | heredar / predeterminada / plana / borde / elevada / cristal | `heredar` | Aspecto de esta boleta. `heredar` = el de `boletas.estilo`. |
+| `boletas.disenos[].radio` | heredar / ninguno / sm / md / lg / xl | `heredar` | Redondeo. `heredar` = el de `boletas.radio`. |
+| `boletas.disenos[].disposicion` | heredar / auto / horizontal / vertical | `heredar` | Disposición. `heredar` = la de `boletas.tarjeta`. |
+| `boletas.disenos[].imagen_fondo` | enlace seguro / imagen | — | Imagen de fondo de la tarjeta (https). Se oscurece para que el texto se lea. |
+| `boletas.disenos[].colores` | obj |  |  |
+| `boletas.disenos[].formulario` | obj |  | El formulario de reserva / compra de las boletas de este diseño. Lo que quede en null o `heredar` sale de `compra`. Los CAMPOS que se piden y su validación no cambian: son del evento. |
 | `boletas.columnas` | auto / 1 / 2 | `auto` | Boletas por fila. |
 | `boletas.mostrar_precio` | bool | `true` | Mostrar el precio. |
 | `boletas.boton.texto` | texto ≤30 | `Comprar` | Texto del botón de boletas de pago. |
@@ -256,10 +266,24 @@ Iconos: `ninguno`, `por_defecto` y los de GESTEK (`flecha`, `compartir`, `panel`
 | `compra.texto_codigo` | texto ≤40 | `¿Tienes un código?` | Texto del campo de código promocional (tuteo, no voseo). |
 | `compra.boton_estilo` | predeterminado / marca / contorno / suave | `predeterminado` | Aspecto del botón principal. |
 | `compra.boton_forma` | pildora / redondeado / cuadrado | `pildora` | Forma del botón principal. |
+| `compra.texto_cancelar` | texto ≤20 | — | Texto del botón para cerrar (null = «Cancelar»). |
+| `compra.nota` | texto ≤160 | — | Línea bajo el precio de la cabecera («Incluye el kit de bienvenida»). |
+| `compra.cabecera` | auto / solida / degradado / imagen / ninguna | `auto` | Cabecera con el nombre y el precio de la boleta: `auto` = la de siempre (o la franja de la escarapela si la hay), `solida` = `colores.cabecera`, `degradado` = de `colores.cabecera` a `colores.cabecera_fin` (o al acento), `imagen` = `cabecera_imagen` oscurecida, `ninguna` = sin franja. |
+| `compra.cabecera_imagen` | enlace seguro / imagen | — | Imagen de la cabecera si `cabecera` = `imagen` (https). |
+| `compra.campos` | relleno / contorno / linea | `relleno` | Estilo de los campos: `relleno` (caja con fondo), `contorno` (sólo borde) o `linea` (sólo la línea de abajo). |
+| `compra.columnas` | auto / 1 / 2 | `auto` | Columnas de los campos en pantallas anchas (`auto` = dos). En el móvil siempre una. |
+| `compra.mostrar_ya_registrado` | bool | `true` | El recuadro «¿Ya te registraste antes?» que trae los datos de una boleta anterior. |
 | `compra.colores.fondo` | color (#hex, rgb(), hsl(), transparent, var(--brand-primary)) | — | Fondo del modal. |
 | `compra.colores.texto` | color (#hex, rgb(), hsl(), transparent, var(--brand-primary)) | — | Texto del modal. |
 | `compra.colores.acento` | color (#hex, rgb(), hsl(), transparent, var(--brand-primary)) | — | Botón principal y detalles. |
 | `compra.colores.borde` | color (#hex, rgb(), hsl(), transparent, var(--brand-primary)) | — | Borde del modal. |
+| `compra.colores.cabecera` | color (#hex, rgb(), hsl(), transparent, var(--brand-primary)) | — | Fondo de la cabecera (nombre y precio de la boleta). |
+| `compra.colores.cabecera_fin` | color (#hex, rgb(), hsl(), transparent, var(--brand-primary)) | — | Segundo color si la cabecera es `degradado` (null = el acento). |
+| `compra.colores.cabecera_texto` | color (#hex, rgb(), hsl(), transparent, var(--brand-primary)) | — | Texto de la cabecera (null = el que se lea sobre su fondo). |
+| `compra.colores.campo_fondo` | color (#hex, rgb(), hsl(), transparent, var(--brand-primary)) | — | Fondo de los campos. |
+| `compra.colores.campo_texto` | color (#hex, rgb(), hsl(), transparent, var(--brand-primary)) | — | Texto de los campos. |
+| `compra.colores.campo_borde` | color (#hex, rgb(), hsl(), transparent, var(--brand-primary)) | — | Borde de los campos. |
+| `compra.colores.boton_texto` | color (#hex, rgb(), hsl(), transparent, var(--brand-primary)) | — | Texto del botón principal (null = el que se lea sobre el acento). |
 | `espacio.encabezado` | texto ≤80 | — | Título de la página «Espacio del evento» / agenda (null = el de siempre). |
 | `espacio.vista` | lista / tarjetas / compacta | `lista` | Cómo se pintan las sesiones: `lista` filas, `tarjetas` rejilla, `compacta` sólo hora y título. |
 | `espacio.estilo` | predeterminada / plana / borde / elevada / cristal | `predeterminada` | Aspecto de cada sesión. |
