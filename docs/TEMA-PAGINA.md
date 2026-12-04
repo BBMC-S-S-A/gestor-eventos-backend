@@ -134,7 +134,7 @@ Iconos: `ninguno`, `por_defecto` y los de GESTEK (`flecha`, `compartir`, `panel`
 | `navbar.colores.borde` | color (#hex, rgb(), hsl(), transparent, var(--brand-primary)) | — | Color del borde de la barra y de los botones. |
 | `navbar.colores.activo` | color (#hex, rgb(), hsl(), transparent, var(--brand-primary)) | — | Color de fondo del botón de la página actual. |
 | `navbar.orden` | orden de explorar, paginas, panel, enlaces, secciones, compartir | `["explorar","paginas","panel","enlaces","secciones","compartir"]` | Orden de los grupos. Los que no nombres se añaden al final en su orden normal. |
-| `navbar.explorar.visible` | bool | `true` | Botón «Explorar eventos» (no sale en modo embebido). |
+| `navbar.explorar.visible` | bool | `true` | Botón «Explorar eventos». INVARIANTE: sólo sale cuando la persona llegó desde el explorador de GESTEK; con un enlace directo, nunca (ni con true). |
 | `navbar.explorar.texto` | texto ≤40 | `Explorar eventos` | Texto. |
 | `navbar.explorar.icono` | icono (ver iconos) | `flecha` | Icono. |
 | `navbar.explorar.url` | enlace seguro / imagen | — | Destino. null = la vitrina de GESTEK. |
@@ -167,13 +167,24 @@ Iconos: `ninguno`, `por_defecto` y los de GESTEK (`flecha`, `compartir`, `panel`
 | `navbar.enlaces[].url` | enlace seguro / imagen | `` | Destino (obligatorio): https, mailto, tel, #ancla o ruta. |
 | `navbar.enlaces[].icono` | icono (ver iconos) | `ninguno` | Icono. |
 | `navbar.enlaces[].nueva_pestana` | bool | `false` | Abrir en pestaña nueva (sólo http/https). |
+| `tipografia.titulos` | marca / sistema / serif / elegante / mono / redondeada / condensada / manuscrita | `marca` | Carácter de los títulos. `marca` = la de GESTEK; `serif`/`elegante` con remates, `mono` técnica, `redondeada` amable, `condensada` estrecha, `manuscrita` cursiva. |
+| `tipografia.texto` | marca / sistema / serif / elegante / mono / redondeada / condensada / manuscrita | `marca` | Carácter del texto corrido y de los botones. |
+| `tipografia.peso_titulos` | normal / medio / negrita / extranegrita | `negrita` | Grosor de los títulos. |
+| `tipografia.escala` | número 0.85–1.3 × | `1` | Multiplica el tamaño base del texto de la página (1 = normal). |
+| `tipografia.mayusculas_titulos` | bool | `false` | Títulos de sección en MAYÚSCULAS. |
+| `disposicion.ancho` | angosto / normal / ancho / completo | `normal` | Ancho máximo del contenido: angosto 42rem, normal 56rem, ancho 72rem, completo sin tope. |
+| `disposicion.espaciado` | compacto / normal / amplio | `normal` | Aire vertical entre secciones. |
+| `disposicion.orden_bloques` | orden de portada, galeria_evento, titulo, descripcion, info, direccion, links, tickets, hero, texto, speakers, sponsors, mapa, countdown, galeria, programacion_imagenes, video, redes, faq, recompensas, expositores, registrar_stand, agenda, torneos, codigo, mapa_evento, cta, cita, separador, lienzo | `[]` | Tipos de bloque en el orden en que quieres verlos (ej. ["tickets","descripcion"]). Los que no nombres conservan su orden y van DESPUÉS. Lista vacía = el orden del editor. Datos y validación no cambian. |
+| `disposicion.ocultar_bloques` | orden de portada, galeria_evento, titulo, descripcion, info, direccion, links, tickets, hero, texto, speakers, sponsors, mapa, countdown, galeria, programacion_imagenes, video, redes, faq, recompensas, expositores, registrar_stand, agenda, torneos, codigo, mapa_evento, cta, cita, separador, lienzo | `[]` | Tipos de bloque que NO se pintan en la página. Nunca esconde la compra de boletas: `tickets` se ignora aquí. |
 | `aviso_entrada.visible` | bool | `true` | La línea «¿Ya te registraste? Ver mi entrada». |
 | `aviso_entrada.texto` | texto ≤80 | `¿Ya te registraste?` | Texto antes del enlace. |
 | `aviso_entrada.texto_enlace` | texto ≤40 | `Ver mi entrada` | Texto del enlace/botón. |
 | `aviso_entrada.estilo` | texto / boton / tarjeta | `texto` | Cómo se pinta. |
 | `aviso_entrada.alineacion` | izquierda / centro / derecha | `izquierda` | Alineación. |
-| `aviso_entrada.formulario.titulo` | texto ≤80 | `Escribe el código de tu entrada` | Título del campo. |
-| `aviso_entrada.formulario.ayuda` | texto ≤140 | `Está en el correo de confirmación y en tu entrada.` | Ayuda bajo el título. |
+| `aviso_entrada.formulario.titulo` | texto ≤80 | `Busca tu entrada` | Título del formulario. |
+| `aviso_entrada.formulario.ayuda` | texto ≤180 | `Escribe el correo con el que te registraste y el código de tu entrada (está en el correo de confirmación).` | Ayuda bajo el título. |
+| `aviso_entrada.formulario.etiqueta_correo` | texto ≤30 | `Correo` | Rótulo del campo de correo. |
+| `aviso_entrada.formulario.etiqueta_codigo` | texto ≤30 | `Código` | Rótulo del campo de código. |
 | `aviso_entrada.formulario.boton` | texto ≤24 | `Buscar` | Botón de buscar. |
 | `aviso_entrada.conocida.titulo` | texto ≤100 | `Ya tienes tu boleta para este evento` | Título cuando ya la reconoció. |
 | `aviso_entrada.conocida.boton_boleta` | texto ≤30 | `Ver mi boleta` | Botón a la boleta. |
@@ -205,10 +216,21 @@ Iconos: `ninguno`, `por_defecto` y los de GESTEK (`flecha`, `compartir`, `panel`
 | `animaciones.escalonado` | número 0–0.6 s | `0` | Retraso extra acumulado entre secciones sucesivas. |
 | `animaciones.al_scroll` | bool | `false` | true: cada sección anima al entrar en pantalla en vez de al cargar. |
 | `animaciones.respetar_movimiento_reducido` | bool | `true` | Apaga las animaciones a quien pidió menos movimiento. Déjalo en true. |
-| `boletas.encabezado` | texto ≤60 | `Boletas disponibles` | Título de la tarjeta de boletas. |
+| `boletas.encabezado` | texto ≤60 | `Boletas disponibles` | Título de la sección de boletas (va suelto, sin caja). |
 | `boletas.mostrar_encabezado` | bool | `true` | Mostrar el título. |
-| `boletas.estilo` | predeterminada / plana / borde / elevada / cristal | `predeterminada` | Aspecto de la tarjeta contenedora y de cada boleta. |
+| `boletas.contenedor` | bool | `false` | true: envuelve toda la lista en una caja con el `estilo`. Por defecto NO hay caja: cada boleta es su propia tarjeta. |
+| `boletas.estilo` | predeterminada / plana / borde / elevada / cristal | `predeterminada` | Aspecto de cada boleta (y de la caja, si `contenedor`). |
 | `boletas.radio` | ninguno / sm / md / lg / xl | `xl` | Redondeo de las tarjetas. |
+| `boletas.tarjeta.disposicion` | auto / horizontal / vertical | `auto` | `horizontal`: escarapela a un lado de los datos; `vertical`: arriba. `auto` lo decide el ancho. |
+| `boletas.tarjeta.alineacion` | izquierda / centro / derecha | `izquierda` | Alineación del texto de la boleta. |
+| `boletas.tarjeta.mostrar_descripcion` | bool | `true` | La descripción del tipo de boleta. |
+| `boletas.tarjeta.mostrar_avisos` | bool | `true` | Avisos de fecha límite, cierre de venta y «Quedan N». |
+| `boletas.tarjeta.etiqueta_gratis` | texto ≤24 | `Gratis` | Lo que se lee en lugar del precio de una boleta sin costo. |
+| `boletas.tarjeta.etiqueta_agotado` | texto ≤24 | `Agotado` | Texto del botón cuando no quedan cupos. |
+| `boletas.tarjeta.colores.fondo` | color (#hex, rgb(), hsl(), transparent, var(--brand-primary)) | — | Fondo de cada boleta (null = el del `estilo`). |
+| `boletas.tarjeta.colores.texto` | color (#hex, rgb(), hsl(), transparent, var(--brand-primary)) | — | Color del nombre y del precio. |
+| `boletas.tarjeta.colores.borde` | color (#hex, rgb(), hsl(), transparent, var(--brand-primary)) | — | Color del borde. |
+| `boletas.tarjeta.colores.acento` | color (#hex, rgb(), hsl(), transparent, var(--brand-primary)) | — | Color del precio y de los detalles destacados. |
 | `boletas.columnas` | auto / 1 / 2 | `auto` | Boletas por fila. |
 | `boletas.mostrar_precio` | bool | `true` | Mostrar el precio. |
 | `boletas.boton.texto` | texto ≤30 | `Comprar` | Texto del botón de boletas de pago. |
@@ -217,21 +239,45 @@ Iconos: `ninguno`, `por_defecto` y los de GESTEK (`flecha`, `compartir`, `panel`
 | `boletas.boton.forma` | pildora / redondeado / cuadrado | `pildora` | Forma. |
 | `boletas.boton.color` | color (#hex, rgb(), hsl(), transparent, var(--brand-primary)) | — | Color de fondo (null = el de la marca). |
 | `boletas.boton.color_texto` | color (#hex, rgb(), hsl(), transparent, var(--brand-primary)) | — | Color del texto del botón. |
-| `pie.visible` | bool | `true` | Todo el pie de la página. |
-| `pie.mostrar_volver` | bool | `true` | El enlace «Volver a explorar». |
+| `pie.visible` | bool | `true` | El pie PROPIO del evento (volver, línea de texto). La marca de agua de GESTEK queda siempre: no depende de esto. |
+| `pie.mostrar_volver` | bool | `true` | El enlace «Volver a explorar». INVARIANTE: sólo sale si la persona llegó desde el explorador de GESTEK. |
 | `pie.texto_volver` | texto ≤40 | `Volver a explorar` | Texto del enlace. |
 | `pie.texto` | texto ≤160 | — | Línea propia encima de la firma. |
-| `pie.mostrar_firma` | bool | `true` | «Eventos gestionados con GESTEK». Aun con true, la marca blanca del evento la sigue ocultando. |
-| `pie.alineacion` | izquierda / centro / derecha | `centro` | Alineación. |
+| `pie.mostrar_firma` | bool | `true` | OBSOLETO: se acepta y se ignora. La marca de agua «Eventos gestionados con GESTEK» es un invariante: no se puede quitar. |
+| `pie.alineacion` | izquierda / centro / derecha | `centro` | Alineación del pie propio. |
+| `marca_agua.estilo` | sello / barra / minimo | `sello` | Diseño de la marca de agua de GESTEK al pie de TODAS las páginas públicas: `sello` (insignia con el nudo), `barra` (franja de lado a lado), `minimo` (una línea). El TEXTO y el enlace son de GESTEK y no cambian ni se pueden ocultar. |
+| `marca_agua.alineacion` | izquierda / centro / derecha | `centro` | Dónde va la marca de agua. |
+| `marca_agua.tono` | auto / claro / oscuro | `auto` | Contraste con tu fondo: `claro` para fondos oscuros, `oscuro` para fondos claros. |
+| `compra.ancho` | angosto / normal / ancho | `normal` | Ancho del formulario de compra / registro (modal). |
+| `compra.radio` | ninguno / sm / md / lg / xl | `xl` | Redondeo del modal. |
+| `compra.estilo` | predeterminado / plano / cristal / elevado | `predeterminado` | Aspecto del modal. |
+| `compra.titulo` | texto ≤80 | — | Título del modal (null = el de siempre, con el nombre de la boleta). |
+| `compra.texto_boton` | texto ≤30 | — | Texto del botón de confirmar (null = el de siempre). |
+| `compra.texto_codigo` | texto ≤40 | `¿Tienes un código?` | Texto del campo de código promocional (tuteo, no voseo). |
+| `compra.boton_estilo` | predeterminado / marca / contorno / suave | `predeterminado` | Aspecto del botón principal. |
+| `compra.boton_forma` | pildora / redondeado / cuadrado | `pildora` | Forma del botón principal. |
+| `compra.colores.fondo` | color (#hex, rgb(), hsl(), transparent, var(--brand-primary)) | — | Fondo del modal. |
+| `compra.colores.texto` | color (#hex, rgb(), hsl(), transparent, var(--brand-primary)) | — | Texto del modal. |
+| `compra.colores.acento` | color (#hex, rgb(), hsl(), transparent, var(--brand-primary)) | — | Botón principal y detalles. |
+| `compra.colores.borde` | color (#hex, rgb(), hsl(), transparent, var(--brand-primary)) | — | Borde del modal. |
+| `espacio.encabezado` | texto ≤80 | — | Título de la página «Espacio del evento» / agenda (null = el de siempre). |
+| `espacio.vista` | lista / tarjetas / compacta | `lista` | Cómo se pintan las sesiones: `lista` filas, `tarjetas` rejilla, `compacta` sólo hora y título. |
+| `espacio.estilo` | predeterminada / plana / borde / elevada / cristal | `predeterminada` | Aspecto de cada sesión. |
+| `espacio.radio` | ninguno / sm / md / lg / xl | `xl` | Redondeo. |
+| `espacio.mostrar_cupos` | bool | `true` | El cupo restante de cada sesión. |
+| `espacio.mostrar_ponentes` | bool | `true` | Quién la da. |
+| `espacio.agrupar_por_dia` | bool | `true` | Un encabezado por día. |
+| `espacio.colores.fondo` | color (#hex, rgb(), hsl(), transparent, var(--brand-primary)) | — | Fondo de cada sesión. |
+| `espacio.colores.texto` | color (#hex, rgb(), hsl(), transparent, var(--brand-primary)) | — | Texto. |
+| `espacio.colores.acento` | color (#hex, rgb(), hsl(), transparent, var(--brand-primary)) | — | Hora y detalles destacados. |
+| `espacio.colores.borde` | color (#hex, rgb(), hsl(), transparent, var(--brand-primary)) | — | Borde. |
 | `escarapelas.mostrar_en_boletas` | bool | `true` | Enseñar el diseño de la escarapela dentro de cada boleta. |
 | `escarapelas.posicion` | izquierda / arriba | `izquierda` | Dónde va respecto a los datos. |
 | `escarapelas.tamano` | sin / pequena / normal / grande | `normal` | Tamaño (`sin` la quita). |
 
-## Lo que el tema NO controla (todavía)
+## Lo que el tema NO controla
 
-- La **estructura de las secciones** (qué bloques hay y su orden) y su contenido: es el editor visual / `guardar_landing`.
-- Los colores y la tipografía **de marca** (`branding`: primary, accent, bg, font, radius) siguen en la marca; el tema añade colores sólo para la barra, los botones de boletas, el fondo y el patrón.
-- El **diseño de la agenda y del calendario** (lista, tarjetas, línea de tiempo…): no está en el esquema v1 a propósito — una opción que se guarda y no cambia nada es peor que no tenerla. Entra en una v2 cuando las pantallas de agenda lean del tema.
+- El **contenido** de las secciones y qué bloques existen: es el editor visual / `guardar_landing` (el tema sí decide su orden con `disposicion.orden_bloques` y puede esconder los que no son la compra).
+- Los **campos del formulario de compra** (qué se pregunta): los define el organizador en la pestaña Formulario; el tema sólo viste el modal (`compra`).
 - La **barra fija de compra del móvil** toma el texto del botón del tema, pero no su forma ni su estilo.
-- Los **modales** (registro, pago, lista de espera) y las pantallas internas (`/mi-ticket`, verificación) siguen siendo de GESTEK.
-- **Fuentes propias, CSS, HTML o JS: no existen a propósito.** Para una página 100 % a medida está la «página hecha por IA» (HTML en iframe con sandbox).
+- **Fuentes propias, CSS, HTML o JS: no existen a propósito.** Las tipografías son caracteres de una lista cerrada de pilas del sistema. Para una página 100 % a medida está la «página hecha por IA» (HTML en iframe con sandbox); sus invariantes (marca de agua, integridad de datos) quedan por fuera del iframe.

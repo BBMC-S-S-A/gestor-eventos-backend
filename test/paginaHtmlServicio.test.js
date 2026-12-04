@@ -250,3 +250,18 @@ test('el script de migración es idempotente', async () => {
   assert.equal(r3.insertadas, 0);
   assert.equal(base._tablas.paginas_html.length, 2);
 });
+
+test('pantalla_completa: el editor la conserva o la cambia, y una página nueva sólo la lleva si es true', () => {
+  const { fusionarPaginasHtml } = require('../lib/paginaHtmlServicio.js');
+  const antes = [{ id: 'p1', nombre: 'Landing', modo: 'html', version: 2, pantalla_completa: true }];
+  /* El editor manda la página sin la bandera: se conserva. */
+  let r = fusionarPaginasHtml(antes, [{ id: 'p1', nombre: 'Landing', modo: 'html' }]);
+  assert.equal(r.paginas[0].pantalla_completa, true);
+  /* La apaga explícitamente. */
+  r = fusionarPaginasHtml(antes, [{ id: 'p1', nombre: 'Landing', modo: 'html', pantalla_completa: false }]);
+  assert.equal('pantalla_completa' in r.paginas[0], false);
+  /* Nueva: sólo con true; cualquier otro valor no se guarda. */
+  r = fusionarPaginasHtml([], [{ id: 'n1', modo: 'html', pantalla_completa: 'si' }, { id: 'n2', modo: 'html', pantalla_completa: true }]);
+  assert.equal('pantalla_completa' in r.paginas[0], false);
+  assert.equal(r.paginas[1].pantalla_completa, true);
+});
