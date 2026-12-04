@@ -81,7 +81,36 @@ test('render sustituye las variables conocidas', () => {
 });
 
 test('render deja vacía la variable sin valor, no el marcador', () => {
-  assert.equal(render('Hola {{nombre}}.', {}), 'Hola .');
+  /* Esta prueba AFIRMABA `'Hola .'` y pasaba en verde. Era exactamente el
+     fallo: medía que el marcador no saliera —que es verdad— y de paso dejaba
+     escrito como correcto el hueco que quedaba. El 4 de diciembre de 2026 a un
+     asistente le llegó «Es el 27 de noviembre de 2026 en .» porque el evento no
+     tenía lugar. Lo que no puede salir al correo es el `{{…}}`; el espacio
+     colgando delante del punto tampoco. */
+  assert.equal(render('Hola {{nombre}}.', {}), 'Hola.');
+  assert.ok(!render('Hola {{nombre}}.', {}).includes('{{'));
+});
+
+test('una variable sin valor se lleva la preposición que la anunciaba', () => {
+  /* El caso medido, tal cual: la plantilla de boleta por defecto. Sin esto la
+     frase anuncia un dato que nunca llega y el correo se lee como roto. */
+  assert.equal(render('Es el {{fecha}} en {{lugar}}. Muestra el código.', { fecha: 'martes 8' }),
+    'Es el martes 8. Muestra el código.');
+  /* Varias seguidas, que es la plantilla del recordatorio de 1 día. */
+  assert.equal(render('Mañana es {{evento}}, a las {{hora}} en {{lugar}}.', { evento: 'Futbol' }),
+    'Mañana es Futbol.');
+  /* Y con valor NO se toca nada: el barrido sólo actúa sobre el hueco. */
+  assert.equal(render('Es el {{fecha}} en {{lugar}}.', { fecha: 'martes 8', lugar: 'La 80' }),
+    'Es el martes 8 en La 80.');
+});
+
+test('el marcador del hueco nunca llega al correo', () => {
+  /* Va en un carácter de control (NUL) justamente para que no pueda confundirse
+     con nada escrito por una persona. Si se escapara, saldría un símbolo raro
+     en mitad de la frase y nadie sabría de dónde salió. */
+  for (const txt of ['{{lugar}}', 'a {{lugar}}', '{{nombre}} y {{lugar}}', 'x{{lugar}}x']) {
+    assert.ok(!render(txt, {}).includes('\u0000'), `el marcador sale en «${txt}»`);
+  }
 });
 
 test('render no toca las llaves que no son variables del catálogo', () => {
