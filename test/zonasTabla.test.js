@@ -87,7 +87,8 @@ test('espejar las puertas no se lleva por delante las demás zonas', () => {
   const fn = cuerpo('sincronizarPuertas');
   assert.match(fn, /\.eq\('tipo', 'ingreso'\)/,
     'el borrado de puertas ya no se limita a las zonas de tipo ingreso');
-  assert.match(fn, /\.not\('id', 'in'/, 'el borrado no excluye a las puertas que siguen vivas');
+  assert.match(fn, /\.in\('id', quitadas\)/,
+    'el borrado de puertas volvió a ser por ausencia contra toda la tabla');
   assert.match(fn, /try\s*\{/, 'sincronizarPuertas ya no se protege con try');
   assert.match(fn, /tipo: 'ingreso'/, 'la puerta ya no se guarda como zona de ingreso');
   /* Una puerta no declara aforo: no se llena, se cruza. */
@@ -105,12 +106,37 @@ test('una puerta no cuenta como gente dentro', () => {
 test('sólo se sincroniza cuando la petición trae zonas', () => {
   /* El PATCH mezcla `page_json` por clave (0064). Sincronizar siempre haría que
      guardar el SEO borrase el plano, porque la petición no trae `zonas` y la
-     lista llegaría vacía. */
+     lista llegaría vacía.
+
+     ── Por qué esta prueba cambió, que es lo importante ─────────────────
+
+     Decía exactamente lo mismo que dice hoy, y pasaba en verde — comprobando
+     `'zonas' in updatesFinales.page_json`. Pero `updatesFinales.page_json` es
+     la MEZCLA: lleva las claves que mandó la petición y TODAS las que ya
+     estaban guardadas. O sea que la condición era cierta siempre que el evento
+     hubiera guardado zonas alguna vez, y las dos sincronizaciones corrían en
+     cada PATCH del evento. La prueba afirmaba la intención y no la medía.
+
+     Lo que se paga por eso está medido el 4 de diciembre de 2026, el día de un
+     evento: crear una zona «De ingreso» la insertaba y, en esa misma petición,
+     `sincronizarPuertas` la borraba. En el panel: no se guarda, sin errores. */
   const ev = leer('routes/eventos.js');
-  assert.match(
-    ev, /'zonas' in updatesFinales\.page_json/,
-    'el PATCH sincroniza las zonas sin comprobar que la petición las traiga',
-  );
+
+  /* Las llaves se toman ANTES de mezclar: es el único momento en que se sabe
+     qué mandó quien guardó. */
+  const antes = ev.indexOf('const llavesPedidas');
+  const mezcla = ev.indexOf('const updatesFinales = partirSitio(');
+  assert.ok(antes > 0, 'ya no se recuerda qué claves trajo la petición');
+  assert.ok(antes < mezcla, 'las claves de la petición se leen DESPUÉS de mezclar: ya no son las suyas');
+  assert.match(ev.slice(antes, mezcla), /Object\.keys\(updates\.page_json\)/,
+    'las claves pedidas ya no salen del `page_json` que mandó la petición');
+
+  for (const clave of ['zonas', 'accesos']) {
+    assert.match(ev, new RegExp(`llavesPedidas\\.has\\('${clave}'\\)`),
+      `el PATCH sincroniza ${clave} sin comprobar que la petición los traiga`);
+  }
+  assert.ok(!/in updatesFinales\.page_json/.test(ev),
+    'se vuelve a decidir la sincronización mirando el page_json ya mezclado');
 });
 
 test('el evento viaja con sus zonas dentro, aunque ya no vivan en page_json', () => {

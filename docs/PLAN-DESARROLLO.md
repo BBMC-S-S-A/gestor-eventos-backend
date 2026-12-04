@@ -5,17 +5,25 @@ Fecha: 2026-12-02. Base: informes `datos`, `flujos`, `ui_panel`, `ui_publico`, `
 Rutas: `be/` = gestor-eventos-backend, `fe/` = gestor-eventos-frontend.
 
 
-> **Estado al 3-dic-2026**
+> **Estado al 3-dic-2026 (actualizado tras los despliegues)**
 >
-> - **Fase 0 terminada** (PRs listos para fusionar, en este orden):
->   - Backend: #135 (página con IA por MCP), #136 (D-03), #137 (D-05), #139 (FL-05), #140 (L4), #141 (FL-03), #138 (D-01, D-02, D-04, D-08, D-12 y las fugas por código en sub-eventos, panel del capitán y /acreditar).
->   - Frontend: #145 (página con IA), #146 (FL-03), #147 (acompaña a backend#138), #148 (marca con enlaces seguros), #149 (L1-A, sistema visual base).
-> - **L1-A terminado** (#149).
+> - **Fase 0 terminada, fusionada y desplegada en cPanel** (backend `7428131`, frontend `deploy` desde `6f43416`):
+>   - Backend: #135 (página con IA por MCP), #136 (D-03), #137 (D-05), #139 (FL-05), #140 (L4), #141 (FL-03), #138 (D-01, D-02, D-04, D-08, D-12 y las fugas por código en sub-eventos, panel del capitán y /acreditar), #142 (este plan).
+>   - Frontend: #145 (página con IA), #146 (FL-03), #147, #148 (marca con enlaces seguros), #149 (L1-A, sistema visual base).
+> - **Hecho fuera del plan original:**
+>   - **Tema de la página pública** (backend #143, frontend #150): el diseño que no son datos (barra, aviso «Ver mi entrada», logo, fondo, animaciones, boletas, pie, escarapelas) es un JSON validado en el servidor, editable en Modo desarrollador y por MCP (`ver_tema_pagina`, `editar_tema_pagina`, `publicar_tema_pagina`). Esquema para IAs en `docs/TEMA-PAGINA.md`. Sin migración (`page_json.tema`).
+>   - **Casos de éxito y piezas del inicio** salen de una sola lista curada por GESTEK (backend #144/#145, frontend #151/#153) y el caso FESTECH.
+>   - **Hotfix de login** (frontend #152): el build de producción llevaba `VITE_AUTH_PROPIA=true` (de #131, nunca desplegado) y el backend de cPanel no tiene `AUTH_PROPIA` ni `JWT_SECRET`, así que «Continuar con Google» pedía `/auth/google` y respondía 401. Se apagó; el login vuelve a ir por Supabase.
+> - **Pendiente inmediato (acciones que bloquean):**
+>   - **Encender la identidad propia** (quita el «Ir a … supabase.co» de la pantalla de Google, sección 2): (1) comprobar que las cuentas están migradas a MySQL, (2) añadir en Google Cloud la URI `https://api.gestekeventost.dpdns.org/auth/google/callback` al cliente OAuth sin quitar la de Supabase, (3) poner `JWT_SECRET` (64 caracteres al azar) y `AUTH_PROPIA=true` en Application Manager de cPanel y reiniciar, (4) comprobar `/health`, (5) `VITE_AUTH_PROPIA=true` en `.env.production` y desplegar. Volver atrás: apagar el del frontend.
+>   - **Sembrar FESTECH en producción:** `scripts/sembrar-festech.js` (escribe en la base real; no corre al desplegar). Hoy `/eventos/publicos/casos` devuelve vacío.
+>   - **Rotar `GEMINI_API_KEY`**: se mostró en una sesión de trabajo al revisar las variables de cPanel.
 > - **Encontrado en la revisión y pendiente** (se suma a la Fase 2):
 >   - [MEDIA] El panel del capitán devuelve sin tapar los campos `documento` de `equipo.respuestas` (`routes/equipoTorneo.js`); al taparlo, `PUT /:codigo/ficha` debe ignorar el documento enmascarado (como `/acreditar`).
 >   - [BAJA] `/acreditar/:codigo` devuelve sin tapar `email` y `telefono` de la cuadrilla.
 >   - [BAJA] El límite de reenvíos de boleta vive en memoria de cada proceso.
 >   - [BAJA] `InscripcionSesionModal` pide el prellenado en cada tecla: añadir debounce.
+>   - [BAJA] Tema v2: el diseño de la agenda y del calendario no está en el esquema porque ninguna pantalla de agenda lee el tema; la barra fija de compra del móvil toma el texto del botón pero no su forma.
 > - **Siguiente:** L1-B (Configuración / Organización) y el resto de la Fase 1 en paralelo.
 
 ## 0. Resumen ejecutivo

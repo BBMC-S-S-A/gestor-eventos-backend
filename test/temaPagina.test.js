@@ -195,3 +195,9 @@ test('las herramientas MCP del tema existen y cada una cae en su alcance', () =>
   assert.equal(alcance.grupoDe('editar_tema_pagina'), 'pagina');
   assert.equal(alcance.grupoDe('publicar_tema_pagina'), 'publicar');
 });
+
+test('la lista blanca de la página pública deja pasar el tema publicado y no el borrador ni la pendiente', () => {
+  const { pageJsonPublico } = require('../lib/pageJsonPublico.js');
+  const pj = { tema: { version: 1, navbar: { visible: false } }, tema_borrador: { tema: {} }, tema_pendiente: { tema: {} }, documentos: [1], caso_exito: {} };
+  assert.deepEqual(pageJsonPublico(pj), { tema: { version: 1, navbar: { visible: false } } });
+});
