@@ -69,8 +69,13 @@ router.get('/:eventoId/analytics', exige(PERMS_ANALYTICS), async (req, res) => {
     const ticketsPagados = (tickets || []).filter(t => t.estado === 'pagado').length;
     const asistencias = (tickets || []).filter(t => t.estado === 'usado').length;
     const ingresos = (tickets || []).reduce((sum, t) => sum + (Number(t.precio_pagado) || 0), 0);
-    const conversion = uniqueVisitors > 0 ? (totalTickets / uniqueVisitors) * 100 : 0;
-    const tasaAsistencia = ticketsPagados > 0 ? (asistencias / ticketsPagados) * 100 : 0;
+    /* Una boleta usada ya no cuenta como «pagada»: dividir usadas entre pagadas
+       daba más de 100 % (154 % en Legends). El denominador son las boletas
+       válidas, pagadas o ya usadas. La conversión se acota a 100: hay boletas
+       que no vienen de una visita registrada (importadas, hechas en puerta). */
+    const ticketsValidos = ticketsPagados + asistencias;
+    const conversion = uniqueVisitors > 0 ? Math.min(100, (totalTickets / uniqueVisitors) * 100) : 0;
+    const tasaAsistencia = ticketsValidos > 0 ? (asistencias / ticketsValidos) * 100 : 0;
 
     /* Source breakdown */
     const sourcesMap = {};
@@ -199,6 +204,7 @@ router.get('/:eventoId/analytics', exige(PERMS_ANALYTICS), async (req, res) => {
         visitantes_unicos: uniqueVisitors,
         tickets_total: totalTickets,
         tickets_pagados: ticketsPagados,
+        tickets_validos: ticketsValidos,
         asistencias,
         ingresos,
         conversion: Number(conversion.toFixed(2)),
