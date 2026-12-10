@@ -36,18 +36,20 @@ Navegador (React + Vite, PWA)
    │
    ├──► cPanel / Passenger ── Express 5 · Node 20 (api.gestekeventost.dpdns.org)
    │                            │
-   │                            ├──► Supabase Postgres   datos (service role, RLS activo)
+   │                            ├──► MySQL 8 (cPanel)    datos, identidad y registro de archivos
+   │                            ├──► /archivos           archivos subidos, en el propio servidor
    │                            ├──► SMTP / Gmail / Resend   correo
    │                            ├──► Mercado Pago · Wompi    pagos del organizador
    │                            └──► Anthropic · Gemini · Groq   asistente IA
    │
-   └──► Supabase directo ── Auth (Google), Storage (3 buckets), Realtime (chat)
+   └──► Supabase directo ── Realtime (chat del evento)
 ```
 
-La API concentra la lógica de negocio y los permisos; el frontend solo habla
-directo con Supabase para iniciar sesión, subir archivos y el chat en tiempo
-real. El acceso a la base pasa por `lib/supabase.js`, lo que permite cambiar el
-motor detrás sin tocar las rutas.
+La API concentra la lógica de negocio, los permisos, el inicio de sesión
+(usuario y contraseña o Google, con JWT propios) y los archivos. El acceso a la
+base pasa por `lib/supabase.js`, la costura que devuelve el motor activo: con
+`DATOS_PROPIOS` encendida, las consultas van a MySQL (`core/db/postgrest.js`)
+sin tocar las rutas.
 
 ### Antes y ahora
 
@@ -56,24 +58,27 @@ motor detrás sin tocar las rutas.
 | Hosting de la API | Render | cPanel con Passenger (desde **2026-09-17**) |
 | Hosting de la web | Vercel | cPanel (desde **2026-09-17**) |
 | Build de la web | `npm ci` + `vite build` dentro de cPanel | GitHub Actions construye y publica en la rama `deploy`; cPanel solo copia (desde **2026-09-21**) |
-| Base y auth | Supabase | Supabase; **migración a MySQL en cPanel en curso** |
+| Base de datos | Supabase Postgres | **MySQL 8 en cPanel** (`gestek_datos`) |
+| Autenticación | Supabase Auth | **Auth propia con JWT** (`gestek_auth`) |
+| Archivos | Supabase Storage | **Almacén propio** en el servidor (`/archivos`) |
 
-**Migración fuera de Supabase (en curso).** Las bases `gestek_auth` y
-`gestek_datos` existen en el MySQL de cPanel y el código ya tiene la capa
-propia (`core/db/mysql.js`, `modules/auth`, `modules/archivos`), detrás de las
-banderas `AUTH_PROPIA` y `ARCHIVOS_PROPIOS`, **apagadas en producción**. La
-regla es que Supabase no se apaga hasta que lo nuevo esté conectado y
-comparado (`scripts/comparar-bases.js`). Detalle en `db/CAMINO-A.md`.
+**Migración fuera de Supabase (hecha).** Datos, identidad y archivos corren en
+el MySQL de cPanel, con las tres banderas encendidas en producción:
+`DATOS_PROPIOS`, `AUTH_PROPIA` y `ARCHIVOS_PROPIOS`. Cada una se enciende y se
+apaga por su cuenta; ojo con `DATOS_PROPIOS`: apagarla no devuelve a Supabase
+lo escrito mientras estuvo encendida. Cómo se hizo el corte, con su ensayo y
+su comparación de tablas (`scripts/comparar-bases.js`), está en `db/CORTE.md`
+y `db/CAMINO-A.md`.
 
 ## Herramientas e infraestructura
 
 | Área | Herramienta | Notas |
 |---|---|---|
 | Hosting | cPanel (Passenger) | Despliegue manual con *Git Version Control → Deploy HEAD Commit* (`.cpanel.yml`) |
-| Base de datos | Supabase Postgres | RLS, `pg_cron`; 138 migraciones numeradas en `db/migrations/` |
-| Base futura | MySQL 8 en cPanel | Esquema y migraciones en `db/esquema/` y `db/migraciones/` |
-| Autenticación | Supabase Auth (Google y correo) | Auth propia con JWT lista tras `AUTH_PROPIA` |
-| Archivos | Supabase Storage | `avatars`, `event-media`, `form-uploads` |
+| Base de datos | MySQL 8 en cPanel | Dos bases: `gestek_auth` y `gestek_datos`; esquema y migraciones en `db/esquema/` y `db/migraciones/` |
+| Base anterior | Supabase Postgres | Historial de 138 migraciones en `db/migrations/`; ya no recibe el tráfico de la API |
+| Autenticación | Auth propia (JWT) | Usuario y contraseña o Google, contra este backend (`modules/auth`) |
+| Archivos | Almacén propio | `modules/archivos`, servido en `/archivos` |
 | Tiempo real | Supabase Realtime | Chat del evento; la asistencia en vivo pasó a sondeo |
 | CI | GitHub Actions | `.github/workflows/ci-cd.yml`: `npm ci`, lint y pruebas en push y PR a `main` |
 | Monitoreo | Sentry | `@sentry/node`, cargado desde `instrument.js` |
@@ -154,9 +159,10 @@ docs/                  seguridad, acreditación, derechos, roadmap
   comprobar contra `/health` (o `scripts/comprobar-despliegue.sh`), no contra
   `main`. Sin el `touch tmp/restart.txt` del `.cpanel.yml`, Passenger sigue
   sirviendo el proceso anterior.
-- **Las migraciones se aplican a mano** en el editor SQL de Supabase. El
-  registro `supabase_migrations.schema_migrations` no es un inventario: para
-  saber qué falta hay que comprobar los objetos en la base.
+- **Las migraciones se aplican a mano.** Las de MySQL viven en
+  `db/migraciones/`; las de Supabase (`db/migrations/`) quedan como historial
+  de la base anterior. En ninguna de las dos el registro de migraciones es un
+  inventario: para saber qué falta hay que comprobar los objetos en la base.
 - **Expand / contract.** Lo que añade va primero a la base y luego al código;
   lo que quita, al revés. Una pantalla nueva tiene que seguir funcionando
   contra la API anterior.
